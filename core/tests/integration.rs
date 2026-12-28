@@ -5,12 +5,12 @@
 
 use spaces_protocol::sname::SName;
 use spaces_protocol::slabel::SLabel;
-use subs_core::{HandleRequest, Operator};
+use subs_core::{KeynameRequest, Operator};
 use tempfile::TempDir;
 
-fn make_request(handle: &str, spk: &[u8]) -> HandleRequest {
-    HandleRequest {
-        handle: SName::try_from(handle).unwrap(),
+fn make_request(keyname: &str, spk: &[u8]) -> KeynameRequest {
+    KeynameRequest {
+        keyname: SName::try_from(keyname).unwrap(),
         script_pubkey: hex::encode(spk),
         dev_private_key: None,
     }
@@ -38,22 +38,22 @@ async fn test_add_commit_workflow() {
     assert_eq!(add_result.by_space.len(), 1);
     assert_eq!(add_result.by_space[0].space, space);
 
-    // Check status shows staged handles
+    // Check status shows staged keynames
     let status = operator.status().await.unwrap();
     assert_eq!(status.spaces.len(), 1);
-    assert_eq!(status.spaces[0].staged_handles, 3);
+    assert_eq!(status.spaces[0].staged_keynames, 3);
     assert_eq!(status.spaces[0].commitments, 0);
 
     // Commit
     let commit = operator.commit_local(&space).await.unwrap();
     assert!(commit.is_initial);
-    assert_eq!(commit.handles_committed, 3);
+    assert_eq!(commit.keynames_committed, 3);
     assert!(!commit.root.is_empty());
     assert!(commit.prev_root.is_none());
 
     // Check status after commit
     let status = operator.status().await.unwrap();
-    assert_eq!(status.spaces[0].staged_handles, 0);
+    assert_eq!(status.spaces[0].staged_keynames, 0);
     assert_eq!(status.spaces[0].commitments, 1);
 }
 
@@ -140,8 +140,8 @@ async fn test_multi_space() {
     // Commit each space
     let commit1 = operator.commit_local(&space1).await.unwrap();
     let commit2 = operator.commit_local(&space2).await.unwrap();
-    assert_eq!(commit1.handles_committed, 2);
-    assert_eq!(commit2.handles_committed, 1);
+    assert_eq!(commit1.keynames_committed, 2);
+    assert_eq!(commit2.keynames_committed, 1);
 
     // Status should show both spaces
     let status = operator.status().await.unwrap();

@@ -1,6 +1,8 @@
 # Example Registry Server
 
-A runnable registry for subs handle registration.
+A runnable registry for subs keyname registration.
+
+The wire format keeps the field name `handle` (and `handles`) for compatibility.
 
 The contract subs depends on is just four endpoints and one token — see
 [REGISTRY.md](../../REGISTRY.md). Everything else here (how registrations get
@@ -16,8 +18,8 @@ make yourself, not part of that contract.
                   (public)                 (private)
 ```
 
-- **subsd** pulls pending handles from the registry and stages them
-- **subsd** notifies `POST /committed` when handles are committed on-chain
+- **subsd** pulls pending keynames from the registry and stages them
+- **subsd** notifies `POST /committed` when keynames are committed on-chain
 
 Registrations enter through `POST /register`, which this example guards with
 its own key on the assumption they come from a backend once a purchase is
@@ -62,16 +64,16 @@ All authenticated endpoints expect `Authorization: Bearer <key>` and return
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| POST | `/register` | Enqueue a handle for registration |
+| POST | `/register` | Enqueue a keyname for registration |
 
 ### Requires `SUBSD_API_KEY` (the subs contract)
 
 | Method | Endpoint | Description |
 |--------|----------|-------------|
 | GET | `/health` | Liveness, and confirms the token is accepted |
-| GET | `/pending` | Get pending handles to stage; filters on `?space=` |
-| POST | `/ack` | Record the per-handle outcome subsd reached |
-| POST | `/committed` | Notify when handles are committed |
+| GET | `/pending` | Get pending keynames to stage; filters on `?space=` |
+| POST | `/ack` | Record the per-keyname outcome subsd reached |
+| POST | `/committed` | Notify when keynames are committed |
 
 The keys are separate because they have different blast radii: the subsd key
 can drain the work queue, the intake key can mint registrations. Only the
@@ -80,7 +82,7 @@ subs' Settings.
 
 ## Example Requests
 
-### Enqueue a handle (your backend)
+### Enqueue a keyname (your backend)
 
 ```bash
 curl -X POST http://localhost:8080/register \
@@ -98,7 +100,7 @@ curl -X POST http://localhost:8080/register \
 curl http://localhost:8080/status/alice@example
 ```
 
-### Get pending handles (subsd)
+### Get pending keynames (subsd)
 
 ```bash
 # subsd asks one space at a time; unscoped returns everything.
@@ -127,5 +129,5 @@ This is a minimal example. In production, you should add:
 - **Payment verification**: Check that users have paid before accepting registrations
 - **Database**: Use PostgreSQL/MySQL instead of in-memory storage
 - **Rate limiting**: Prevent abuse
-- **Notifications**: Email/push notifications when handles are committed
+- **Notifications**: Email/push notifications when keynames are committed
 - **Monitoring**: Metrics, logging, alerting

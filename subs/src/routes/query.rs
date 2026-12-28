@@ -1,4 +1,4 @@
-//! Query endpoint for resolving handles via fabric.
+//! Query endpoint for resolving keynames via fabric.
 
 use axum::{
     extract::State,
@@ -13,39 +13,40 @@ use super::json_error;
 
 #[derive(Deserialize)]
 pub struct QueryBody {
-    pub handle: String,
+    #[serde(rename = "handle")]
+    pub keyname: String,
 }
 
-/// POST /query - Resolve one or more comma-separated handles via the fabric network
-pub async fn resolve_handle(
+/// POST /query - Resolve one or more comma-separated keynames via the fabric network
+pub async fn resolve_keyname(
     State(state): State<AppState>,
     Json(body): Json<QueryBody>,
 ) -> Result<Json<Vec<subs_core::app::ResolvedZone>>, Response> {
-    let handles: Vec<&str> = body.handle.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
-    if handles.is_empty() {
-        return Err(json_error(StatusCode::BAD_REQUEST, anyhow::anyhow!("no handles provided")));
+    let keynames: Vec<&str> = body.keyname.split(',').map(|s| s.trim()).filter(|s| !s.is_empty()).collect();
+    if keynames.is_empty() {
+        return Err(json_error(StatusCode::BAD_REQUEST, anyhow::anyhow!("no keynames provided")));
     }
     state
         .operator
-        .resolve(&handles)
+        .resolve(&keynames)
         .await
         .map(Json)
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))
 }
 
-/// GET /query/message?handle=... - Export the binary .spacemsg for a handle
+/// GET /query/message?handle=... - Export the binary .spacemsg for a keyname
 pub async fn export_message(
     State(state): State<AppState>,
     axum::extract::Query(params): axum::extract::Query<QueryBody>,
 ) -> Result<Response, Response> {
-    let handle = params.handle.trim();
-    if handle.is_empty() {
-        return Err(json_error(StatusCode::BAD_REQUEST, anyhow::anyhow!("handle required")));
+    let keyname = params.keyname.trim();
+    if keyname.is_empty() {
+        return Err(json_error(StatusCode::BAD_REQUEST, anyhow::anyhow!("keyname required")));
     }
 
     let bundle = state
         .operator
-        .export_message(handle)
+        .export_message(keyname)
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 

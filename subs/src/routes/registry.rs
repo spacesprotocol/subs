@@ -1,7 +1,7 @@
 //! Registry integration routes.
 //!
-//! These routes allow subsd to pull pending handles from a configured registry
-//! server and notify it when handles are committed.
+//! These routes allow subsd to pull pending keynames from a configured registry
+//! server and notify it when keynames are committed.
 
 use axum::{
     extract::State,
@@ -24,31 +24,34 @@ pub struct SyncResponse {
 
 #[derive(Deserialize)]
 struct RegistryPendingResponse {
-    handles: Vec<PendingHandle>,
+    #[serde(rename = "handles")]
+    keynames: Vec<PendingKeyname>,
 }
 
 #[derive(Deserialize)]
-struct PendingHandle {
-    handle: String,
+struct PendingKeyname {
+    #[serde(rename = "handle")]
+    keyname: String,
     script_pubkey: String,
 }
 
-/// One handle's fate, reported to the registry on ack.
+/// One keyname's fate, reported to the registry on ack.
 ///
 /// Outcomes are a protocol contract — a registry matches on them to decide
-/// what to show a user. All of them are terminal: the handle is settled and
+/// what to show a user. All of them are terminal: the keyname is settled and
 /// will not be offered again. Anything retryable is simply left unacked and
 /// stays in /pending.
 #[derive(Serialize)]
 pub struct AckEntry {
-    pub handle: String,
+    #[serde(rename = "handle")]
+    pub keyname: String,
     pub outcome: &'static str,
 }
 
 impl AckEntry {
-    fn new(handle: &str, outcome: &'static str) -> Self {
+    fn new(keyname: &str, outcome: &'static str) -> Self {
         Self {
-            handle: handle.to_string(),
+            keyname: keyname.to_string(),
             outcome,
         }
     }
@@ -61,7 +64,7 @@ pub struct SyncOutcome {
     pub errors: Vec<String>,
 }
 
-/// Pull pending handles from the registry, stage them, and acknowledge.
+/// Pull pending keynames from the registry, stage them, and acknowledge.
 ///
 /// Shared by `POST /registry/sync` and the background loop, so the caller
 /// decides what a missing endpoint means (400 for the route, skip for the
@@ -79,9 +82,9 @@ pub async fn sync_once(
 
     // Scope is what this wallet can act on, which is wider than what it is
     // currently running: a space delegated on-chain but never started still
-    // counts, because staging one of its handles auto-adopts it via
+    // counts, because staging one of its keynames auto-adopts it via
     // load_or_create_space. Leaving those out would be a closed loop — the
-    // handles would never arrive, so the space would never be created, so it
+    // keynames would never arrive, so the space would never be created, so it
     // would never enter scope, and the work would sit in the registry
     // invisible to both sides.
     let mut spaces: Vec<String> = state
@@ -136,7 +139,7 @@ pub async fn sync_once(
     })
 }
 
-/// Pull, stage and acknowledge one space's pending handles.
+/// Pull, stage and acknowledge one space's pending keynames.
 ///
 /// Returns (pulled, staged, non-fatal errors). An Err is a failure of the
 /// space as a whole — an unreachable registry, a rejected token — and leaves
@@ -171,24 +174,24 @@ async fn sync_space(
         .await
         .map_err(|e| anyhow::anyhow!("invalid response from registry: {}", e))?;
 
-    if pending.handles.is_empty() {
+    if pending.keynames.is_empty() {
         return Ok((0, 0, vec![]));
     }
 
     let mut errors: Vec<String> = Vec::new();
     let mut outcomes: Vec<AckEntry> = Vec::new();
-    let mut requests: Vec<subs_core::HandleRequest> = Vec::new();
+    let mut requests: Vec<subs_core::KeynameRequest> = Vec::new();
     let mut submitted: std::collections::HashMap<String, String> =
         std::collections::HashMap::new();
 
-    for handle in &pending.handles {
-        let parsed: spaces_protocol::sname::SName = match handle.handle.parse() {
+    for keyname in &pending.keynames {
+        let parsed: spaces_protocol::sname::SName = match keyname.keyname.parse() {
             Ok(h) => h,
             Err(e) => {
-                errors.push(format!("{}: invalid handle: {}", handle.handle, e));
+                errors.push(format!("{}: invalid keyname: {}", keyname.keyname, e));
                 // Terminal: it will never parse, so settle it rather than
                 // leave it to be re-pulled forever as a poison entry.
-                outcomes.push(AckEntry::new(&handle.handle, "invalid"));
+                outcomes.push(AckEntry::new(&keyname.keyname, "invalid"));
                 continue;
             }
         };
@@ -200,17 +203,17 @@ async fn sync_space(
             Some(s) if s == space => {}
             other => {
                 errors.push(format!(
-                    "{}: registry returned a handle for {:?} when {} was requested",
-                    handle.handle, other, space
+                    "{}: registry returned a keyname for {:?} when {} was requested",
+                    keyname.keyname, other, space
                 ));
                 continue;
             }
         }
 
-        submitted.insert(parsed.to_string(), handle.handle.clone());
-        requests.push(subs_core::HandleRequest {
-            handle: parsed,
-            script_pubkey: handle.script_pubkey.clone(),
+        submitted.insert(parsed.to_string(), keyname.keyname.clone());
+        requests.push(subs_core::KeynameRequest {
+            keyname: parsed,
+            script_pubkey: keyname.script_pubkey.clone(),
             dev_private_key: None,
         });
     }
@@ -226,7 +229,7 @@ async fn sync_space(
     if !requests.is_empty() {
         match state.operator.add_requests(requests).await {
             Ok(result) => {
-                tracing::info!("[{}] Staged {} handles", space, result.total_added);
+                tracing::info!("[{}] Staged {} keynames", space, result.total_added);
                 staged = result.total_added;
 
                 for space_result in &result.by_space {
@@ -237,9 +240,9 @@ async fn sync_space(
                     // taken under another script pubkey. The outcome is what
                     // tells the registry which it was.
                     for skip in &space_result.skipped {
-                        tracing::info!("Skipped: {} ({})", skip.handle, skip.reason.as_str());
+                        tracing::info!("Skipped: {} ({})", skip.keyname, skip.reason.as_str());
                         outcomes.push(AckEntry::new(
-                            &original(&skip.handle),
+                            &original(&skip.keyname),
                             skip.reason.as_outcome(),
                         ));
                     }
@@ -254,16 +257,16 @@ async fn sync_space(
         }
     }
 
-    // A failed ack leaves handles pending, and the next cycle re-pulls and
+    // A failed ack leaves keynames pending, and the next cycle re-pulls and
     // re-acks them (add_requests dedupes), so this self-heals.
     if !outcomes.is_empty() {
         if let Err(e) = ack(client, base, auth_token, &outcomes).await {
-            tracing::warn!("Failed to acknowledge handles to registry: {}", e);
+            tracing::warn!("Failed to acknowledge keynames to registry: {}", e);
             errors.push(format!("ack failed: {}", e));
         }
     }
 
-    Ok((pending.handles.len(), staged, errors))
+    Ok((pending.keynames.len(), staged, errors))
 }
 
 
@@ -272,16 +275,17 @@ async fn ack(
     client: &reqwest::Client,
     base: &str,
     auth_token: Option<&str>,
-    handles: &[AckEntry],
+    keynames: &[AckEntry],
 ) -> anyhow::Result<()> {
     #[derive(Serialize)]
     struct AckRequest<'a> {
-        handles: &'a [AckEntry],
+        #[serde(rename = "handles")]
+        keynames: &'a [AckEntry],
     }
 
     let mut req = client
         .post(format!("{}/ack", base))
-        .json(&AckRequest { handles });
+        .json(&AckRequest { keynames });
     if let Some(t) = auth_token {
         req = req.bearer_auth(t);
     }
@@ -306,7 +310,7 @@ pub(crate) fn auth_error(status: reqwest::StatusCode) -> Option<String> {
     .then(|| format!("registry rejected our credentials ({}); check the auth token in Settings", status))
 }
 
-/// POST /registry/sync - Pull pending handles from registry and stage them
+/// POST /registry/sync - Pull pending keynames from registry and stage them
 ///
 /// Only works when registry_endpoint is configured in settings.
 pub async fn sync_from_registry(State(state): State<AppState>) -> Result<Json<SyncResponse>, impl IntoResponse> {
@@ -351,7 +355,7 @@ pub struct NotifyResponse {
     pub message: Option<String>,
 }
 
-/// POST /registry/notify - Notify registry that handles were committed
+/// POST /registry/notify - Notify registry that keynames were committed
 ///
 /// Call this after a commitment is finalized to update the registry.
 pub async fn notify_registry(
@@ -376,24 +380,24 @@ pub async fn notify_registry(
         json_error(StatusCode::BAD_REQUEST, format!("invalid space: {}", e))
     })?;
 
-    // Get handles for this commitment root
-    let handles = state
+    // Get keynames for this commitment root
+    let keynames = state
         .operator
-        .get_handles_by_commitment(&space_label, &req.root)
+        .get_keynames_by_commitment(&space_label, &req.root)
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
-    if handles.is_empty() {
+    if keynames.is_empty() {
         return Ok(Json(NotifyResponse {
             success: true,
             notified: 0,
-            message: Some("No handles found for this commitment".to_string()),
+            message: Some("No keynames found for this commitment".to_string()),
         }));
     }
 
-    // Build handle names (name@space format)
+    // Build keynames (name@space format)
     let space_suffix = req.space.trim_start_matches('@');
-    let handle_names: Vec<String> = handles
+    let names: Vec<String> = keynames
         .iter()
         .map(|h| format!("{}@{}", h.name, space_suffix))
         .collect();
@@ -408,12 +412,13 @@ pub async fn notify_registry(
     #[derive(Serialize)]
     struct WebhookPayload {
         root: String,
-        handles: Vec<String>,
+        #[serde(rename = "handles")]
+        keynames: Vec<String>,
     }
 
     let payload = WebhookPayload {
         root: req.root,
-        handles: handle_names.clone(),
+        keynames: names.clone(),
     };
 
     let mut notify_req = client.post(&committed_url).json(&payload);
@@ -439,7 +444,7 @@ pub async fn notify_registry(
 
     Ok(Json(NotifyResponse {
         success: true,
-        notified: handle_names.len(),
+        notified: names.len(),
         message: None,
     }))
 }

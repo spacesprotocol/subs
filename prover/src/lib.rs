@@ -24,8 +24,8 @@ use subs_types::{CalibrationInfo, CompressInput, EstimateResult, ProvingRequest,
 
 /// Build a synthetic ProvingRequest::Step for benchmarking/calibration.
 ///
-/// Creates a tree with `existing` handles, then generates an exclusion proof
-/// for `insert` new handles and returns the corresponding ProvingRequest.
+/// Creates a tree with `existing` keynames, then generates an exclusion proof
+/// for `insert` new keynames and returns the corresponding ProvingRequest.
 pub fn build_bench_request(existing: usize, insert: usize) -> Result<ProvingRequest> {
     let mut tree: SubTree<Sha256Hasher> = SubTree::empty();
 
@@ -310,7 +310,7 @@ impl Prover {
 
     /// Run a calibration proof to measure this hardware's proving throughput.
     ///
-    /// Uses a tree with 100 existing handles and 10 inserts to get a
+    /// Uses a tree with 100 existing keynames and 10 inserts to get a
     /// representative segment size for accurate time scaling.
     pub fn calibrate(&self) -> Result<CalibrationInfo> {
         // we need a large enough segment

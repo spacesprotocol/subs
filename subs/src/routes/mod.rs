@@ -33,15 +33,15 @@ pub fn router() -> Router<AppState> {
         .route("/ui/logs", get(web::logs_page))
         .route("/ui/transactions", get(web::transactions_page))
         .route("/ui/spaces/:space", get(web::space_page))
-        .route("/ui/spaces/:space/handles/:handle", get(web::handle_page))
+        .route("/ui/spaces/:space/handles/:handle", get(web::keyname_page))
         // API: Status & Spaces
         .route("/status", get(status::get_status))
         .route("/spaces", get(status::list_spaces))
         .route("/spaces/:space", get(status::get_space_status))
         .route("/spaces/:space/operate", post(status::operate_space))
-        .route("/spaces/:space/handles", get(status::list_handles))
-        .route("/spaces/:space/handles/:handle", get(status::get_handle))
-        // API: Handle requests
+        .route("/spaces/:space/handles", get(status::list_keynames))
+        .route("/spaces/:space/handles/:handle", get(status::get_keyname))
+        // API: Keyname requests
         .route("/requests", post(requests::add_requests))
         .route("/requests/generate", post(requests::generate_request))
         .route("/requests/bulk-generate", post(requests::bulk_generate))
@@ -49,8 +49,8 @@ pub fn router() -> Router<AppState> {
         .route("/fees", get(commits::get_fees))
         .route("/spaces/:space/commit", post(commits::commit_local))
         .route("/spaces/:space/rollback-local", post(commits::rollback_local))
-        .route("/spaces/:space/park", post(commits::park_handles))
-        .route("/spaces/:space/remove", post(commits::remove_handles))
+        .route("/spaces/:space/park", post(commits::park_keynames))
+        .route("/spaces/:space/remove", post(commits::remove_keynames))
         .route("/spaces/:space/broadcast", post(commits::broadcast))
         .route("/spaces/:space/commit/status", get(commits::get_commit_status))
         .route("/spaces/:space/pipeline", get(commits::get_pipeline_status))
@@ -66,7 +66,7 @@ pub fn router() -> Router<AppState> {
         .route("/spaces/:space/compress", get(proving::get_compress_input))
         .route("/spaces/:space/snark", post(proving::save_snark))
         // API: Query
-        .route("/query", post(query::resolve_handle))
+        .route("/query", post(query::resolve_keyname))
         .route("/query/message", get(query::export_message))
         .route("/query/anchors", get(query::export_anchors))
         // API: Certificates

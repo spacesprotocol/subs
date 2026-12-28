@@ -12,7 +12,7 @@ use libveritas::spaces_protocol::sname::{Subname, SName};
 pub extern crate spaces_protocol;
 
 // Re-export key types for library users
-pub use crate::app::{Operator, HandleInfo, HandlesListResult, PipelineStatus, PipelineSteps, ResolvedZone, StepState};
+pub use crate::app::{Operator, KeynameInfo, KeynamesListResult, PipelineStatus, PipelineSteps, ResolvedZone, StepState};
 pub use crate::core::{
     AddResult, SpaceAddResult, SkippedEntry, SkipReason,
     SpaceCommitResult, StatusResult, SpaceStatus,
@@ -28,8 +28,9 @@ pub use libveritas::cert::Certificate;
 pub use spaces_nums::RootAnchor;
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct HandleRequest {
-    pub handle: SName,
+pub struct KeynameRequest {
+    #[serde(rename = "handle")]
+    pub keyname: SName,
     pub script_pubkey: String,
     /// Testing only: auto-generated WIF key
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -67,11 +68,11 @@ impl Batch {
             let subspace_hash = sha256::hash(entry.sub_label.as_slabel().as_ref());
             bytes.extend_from_slice(&subspace_hash);
 
-            let handle_out = KeynameOut {
+            let keyname_out = KeynameOut {
                 name: entry.sub_label.as_slabel().clone(),
                 spk: entry.script_pubkey.clone(),
             };
-            let value_hash = sha256::hash(&handle_out.to_vec());
+            let value_hash = sha256::hash(&keyname_out.to_vec());
             bytes.extend_from_slice(&value_hash);
         }
 

@@ -59,7 +59,7 @@ pub struct CommitBody {
     pub dry_run: bool,
 }
 
-/// POST /spaces/{space}/commit - Commit staged handles locally
+/// POST /spaces/{space}/commit - Commit staged keynames locally
 pub async fn commit_local(
     State(state): State<AppState>,
     Path(space): Path<String>,
@@ -84,7 +84,7 @@ pub async fn commit_local(
             space: space.clone(),
             prev_root: None,
             root: String::new(),
-            handles_committed: 0,
+            keynames_committed: 0,
             is_initial: false,
         }));
     }
@@ -229,21 +229,22 @@ async fn fetch_job_progress(
 /// tiny — it must stay well *above* the byte-derived size, or it silently
 /// caps growth and the measurement does nothing.
 ///
-/// Measured against a 20k-handle backlog: batches converge to ~500
+/// Measured against a 20k-keyname backlog: batches converge to ~500
 /// certificates for ~445 KB, so bytes bind well below this.
 pub(crate) const PUBLISH_BATCH_SIZE: usize = 1000;
 
 #[derive(Serialize)]
 pub struct PublishResponse {
-    pub handles_published: usize,
+    #[serde(rename = "handles_published")]
+    pub keynames_published: usize,
     pub remaining: usize,
 }
 
 #[derive(Deserialize, Default)]
 pub struct PublishBody {
-    /// Publish only these specific handles (empty = all unpublished)
-    #[serde(default)]
-    pub handles: Vec<String>,
+    /// Publish only these specific keynames (empty = all unpublished)
+    #[serde(default, rename = "handles")]
+    pub keynames: Vec<String>,
 }
 
 /// POST /spaces/:space/publish - Publish certificates in batches
@@ -256,16 +257,16 @@ pub async fn publish_certs(
         .parse()
         .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid space: {}", e)))?;
 
-    let handles = body.map(|b| b.0.handles).unwrap_or_default();
+    let keynames = body.map(|b| b.0.keynames).unwrap_or_default();
 
     let (count, remaining) = state
         .operator
-        .publish_certs(&space, PUBLISH_BATCH_SIZE, &handles)
+        .publish_certs(&space, PUBLISH_BATCH_SIZE, &keynames)
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     Ok(Json(PublishResponse {
-        handles_published: count,
+        keynames_published: count,
         remaining,
     }))
 }
@@ -307,17 +308,17 @@ pub async fn rollback_local(
 
 #[derive(Deserialize)]
 pub struct ParkBody {
-    #[serde(default)]
-    pub handles: Vec<String>,
+    #[serde(default, rename = "handles")]
+    pub keynames: Vec<String>,
     #[serde(default)]
     pub parked: bool,
-    /// Bulk mode: park/unpark all staged handles matching search/filter
+    /// Bulk mode: park/unpark all staged keynames matching search/filter
     pub search: Option<String>,
     pub filter: Option<String>,
 }
 
-/// POST /spaces/:space/park - Park or unpark staged handles
-pub async fn park_handles(
+/// POST /spaces/:space/park - Park or unpark staged keynames
+pub async fn park_keynames(
     State(state): State<AppState>,
     Path(space): Path<String>,
     Json(body): Json<ParkBody>,
@@ -328,7 +329,7 @@ pub async fn park_handles(
 
     let count = state
         .operator
-        .set_parked(&space, &body.handles, body.parked, body.search, body.filter)
+        .set_parked(&space, &body.keynames, body.parked, body.search, body.filter)
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
@@ -337,14 +338,14 @@ pub async fn park_handles(
 
 #[derive(Deserialize)]
 pub struct RemoveBody {
-    #[serde(default)]
-    pub handles: Vec<String>,
+    #[serde(default, rename = "handles")]
+    pub keynames: Vec<String>,
     pub search: Option<String>,
     pub filter: Option<String>,
 }
 
-/// POST /spaces/:space/remove - Remove staged handles
-pub async fn remove_handles(
+/// POST /spaces/:space/remove - Remove staged keynames
+pub async fn remove_keynames(
     State(state): State<AppState>,
     Path(space): Path<String>,
     Json(body): Json<RemoveBody>,
@@ -355,7 +356,7 @@ pub async fn remove_handles(
 
     let count = state
         .operator
-        .remove_staged(&space, &body.handles, body.search, body.filter)
+        .remove_staged(&space, &body.keynames, body.search, body.filter)
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
@@ -380,6 +381,13 @@ pub struct PipelineResponse {
     /// How many proofs this commitment needs in total: the first commitment
     /// after genesis needs only a step, later ones need step + fold.
     pub proof_total: Option<usize>,
+    /// Index of the commitment the next proof belongs to. Not always the
+    /// latest one: a chain being re-proved works up from the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof_commitment_idx: Option<usize>,
+    /// "step" or "fold", for the next proof.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof_kind: Option<&'static str>,
     /// Prover-side id of the in-flight job, so it can be correlated with the
     /// prover's own logs and with the runpod proxy.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -422,16 +430,22 @@ pub async fn get_pipeline_status(
     // is a single step proof and later ones are step + fold.
     let mut proof_index = None;
     let mut proof_total = None;
+    let mut proof_commitment_idx = None;
+    let mut proof_kind = None;
     let mut active_job_id: Option<String> = None;
 
-    let proving_job_active = if let Some(idx) = status.commitment_idx {
+    let proving_job_active = if status.commitment_idx.is_some() {
         if let Ok(Some(req)) = state.operator.get_next_proving_request(&space_label).await {
             let cid = req.commitment_id();
             let is_fold = matches!(&req, subs_types::ProvingRequest::Fold { .. });
             let kind = if is_fold { "fold" } else { "step" };
 
-            proof_total = Some(if idx >= 2 { 2 } else { 1 });
+            // Counted for the commitment this proof belongs to, which during
+            // a chain re-prove is an earlier one than the latest.
+            proof_total = Some(if req.idx() >= 2 { 2 } else { 1 });
             proof_index = Some(if is_fold { 2 } else { 1 });
+            proof_commitment_idx = Some(req.idx());
+            proof_kind = Some(kind);
 
             let job_key = format!("job:{}:{}:{}", space, cid, kind);
             active_job_id = state.config.get(&job_key).unwrap_or(None);
@@ -463,6 +477,8 @@ pub async fn get_pipeline_status(
             .is_some(),
         proof_index,
         proof_total,
+        proof_commitment_idx,
+        proof_kind,
         proving_job_id: active_job_id,
         proving_progress,
     }))

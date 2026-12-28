@@ -2,7 +2,7 @@
 name = "registry-server"
 version = "0.1.0"
 edition = "2021"
-description = "Example registry server for subs handle registration"
+description = "Example registry server for subs keyname registration"
 publish = false
 
 [[bin]]

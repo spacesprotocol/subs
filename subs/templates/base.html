@@ -1238,7 +1238,7 @@ pre.code-block {
         }
     }
 
-    /* --- Bulk generate handles --- */
+    /* --- Bulk generate keynames --- */
     async function bulkGenerate() {
         const space = document.getElementById('bulk-space').value.trim();
         const count = parseInt(document.getElementById('bulk-count').value) || 100;
@@ -1248,7 +1248,7 @@ pre.code-block {
             openConsole();
             return;
         }
-        output.textContent = `Generating ${count} handles for ${space}...`;
+        output.textContent = `Generating ${count} keynames for ${space}...`;
         openConsole();
         try {
             const r = await fetch('/requests/bulk-generate', {

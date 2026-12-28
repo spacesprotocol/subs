@@ -46,21 +46,21 @@
     <div class="summary-bar anim" style="animation-delay:.04s">
         <div class="summary-stats">
             <div class="summary-stat total">
-                <span class="num">{{ space.total_handles }}</span>
-                <span class="lbl">handles</span>
+                <span class="num">{{ space.total_keynames }}</span>
+                <span class="lbl">keynames</span>
             </div>
             <div class="summary-sep"></div>
             <div class="summary-stat committed">
-                <span class="num">{{ space.committed_handles }}</span>
+                <span class="num">{{ space.committed_keynames }}</span>
                 <span class="lbl">committed</span>
             </div>
             <div class="summary-stat staged">
-                <span class="num">{{ space.staged_handles }}</span>
+                <span class="num">{{ space.staged_keynames }}</span>
                 <span class="lbl">staged</span>
             </div>
-            {% if space.parked_handles > 0 %}
+            {% if space.parked_keynames > 0 %}
             <div class="summary-stat" style="--c:var(--yellow)">
-                <span class="num" style="color:var(--yellow)">{{ space.parked_handles }}</span>
+                <span class="num" style="color:var(--yellow)">{{ space.parked_keynames }}</span>
                 <span class="lbl">parked</span>
             </div>
             {% endif %}
@@ -91,11 +91,11 @@
         </div>
     </div>
 
-    <!-- Handles -->
+    <!-- Keynames -->
     <div class="card anim" style="animation-delay:.16s">
         <div class="section-header">
             <div class="flex items-center gap-3">
-                <h3>Handles</h3>
+                <h3>Keynames</h3>
                 <div id="handlesPagination" class="flex items-center gap-2" style="font-size:11px"></div>
             </div>
             <div class="flex items-center gap-2">
@@ -109,7 +109,7 @@
             <form id="addHandleForm" class="stage-form-inner">
                 <div class="flex items-end gap-3">
                     <div class="flex-1">
-                        <label class="form-label">Handle</label>
+                        <label class="form-label">Keyname</label>
                         <div class="flex">
                             <input type="text" id="stageHandle" placeholder="alice" class="input-field with-suffix flex-1" required>
                             <span class="input-suffix">{{ space.space }}</span>
@@ -157,7 +157,7 @@
         <div class="filter-bar">
             <div class="search-wrap">
                 <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-                <input type="text" id="handleSearch" class="search-input" placeholder="Search handles…" oninput="onSearchInput()">
+                <input type="text" id="handleSearch" class="search-input" placeholder="Search keynames…" oninput="onSearchInput()">
             </div>
             <div class="filter-tabs" id="filterPills">
                 <button onclick="setFilter(null)" class="filter-tab active" data-filter="">All</button>
@@ -179,7 +179,7 @@
         <table class="handles-table">
             <thead><tr>
                 <th style="width:34px;padding-left:17px"><input type="checkbox" id="selectAllPage" onchange="togglePageSelection(this.checked)" class="handle-checkbox"></th>
-                <th>Handle</th>
+                <th>Keyname</th>
                 <th>Script Pubkey</th>
                 <th>Batch</th>
                 <th>Status</th>
@@ -340,13 +340,13 @@ async function refreshPipeline() {
                 stepper.innerHTML = `<div class="flex items-center gap-3">
                     <div class="stage-icon active">${STAGE_SVG.clock}</div>
                     <span style="font-size:13px;color:var(--text-secondary)">
-                        <strong style="color:var(--text-primary)">${sc}</strong> handle${sc > 1 ? 's' : ''} staged
+                        <strong style="color:var(--text-primary)">${sc}</strong> keyname${sc > 1 ? 's' : ''} staged
                     </span></div>`;
                 actions.innerHTML = '<button onclick="commitLocal()" class="btn-primary">Commit Local</button>';
             } else {
                 stepper.innerHTML = `<div class="flex items-center gap-3">
                     <div class="stage-icon waiting">${STAGE_SVG.plus}</div>
-                    <span style="font-size:13px;color:var(--text-muted)">Stage handles to start a new commitment</span></div>`;
+                    <span style="font-size:13px;color:var(--text-muted)">Stage keynames to start a new commitment</span></div>`;
                 actions.innerHTML = '';
             }
             msg.textContent = '';
@@ -542,13 +542,22 @@ function renderActions(r) {
         }
         if (r.prover_configured) {
             if (r.proving_job_active) {
+                // Two different counts must not sit side by side: "1 of 2" is
+                // this commitment's step and fold, while the pending total
+                // spans the whole chain. When the queue covers more than this
+                // commitment, name the proof and count what is left instead.
                 const total = r.pending_proofs || 0;
+                const ownLeft = (r.proof_total || 1) - (r.proof_index || 1) + 1;
+                const status = (total > ownLeft && r.proof_commitment_idx != null)
+                    ? `Proving commitment #${r.proof_commitment_idx} (${r.proof_kind} proof)...`
+                        // A chain run already states the count on the line above.
+                        + (r.reprove_active ? '' : ` <span style="color:var(--text-muted)">${total} proofs left in the chain</span>`)
+                    : `Generating proof${proofLabel}...`;
                 h += `<div class="flex items-center gap-2" style="color:var(--accent)">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" class="animate-spin">
                         <circle opacity="0.25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
                         <path opacity="0.75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-                    <span style="font-size:13px">Generating proof${proofLabel}...
-                        <span style="color:var(--text-muted)">(${total} pending)</span></span></div>`;
+                    <span style="font-size:13px">${status}</span></div>`;
                 h += renderProvingProgress(r.proving_progress, r.proving_job_id);
             }
             // The pre-prove estimate is not rendered. It is persisted on the
@@ -611,7 +620,7 @@ async function commitLocal() {
     logAction('Committing...');
     try {
         const { ok, data } = await postJson(`${spaceUrl}/commit`, { dry_run: false });
-        if (ok) { logAction(`Committed ${data.handles_committed} handles`); location.reload(); }
+        if (ok) { logAction(`Committed ${data.handles_committed} keynames`); location.reload(); }
         else logAction(`Error: ${JSON.stringify(data)}`);
     } catch (e) { logAction(e.message); }
 }
@@ -676,7 +685,7 @@ async function reproveAll() {
 }
 
 async function rollbackLocal() {
-    if (!confirm('Rollback the last local commitment? Handles will return to staged.')) return;
+    if (!confirm('Rollback the last local commitment? Keynames will return to staged.')) return;
     logAction('Rolling back...');
     try {
         const { ok, data } = await postJson(`${spaceUrl}/rollback-local`, {});
@@ -702,7 +711,7 @@ async function publishCerts() {
 }
 
 // ---------------------------------------------------------------------------
-// Handles table
+// Keynames table
 // ---------------------------------------------------------------------------
 function setFilter(f) {
     currentFilter = f;
@@ -729,7 +738,7 @@ async function loadHandles(pg = 1) {
         if (currentFilter) q.set('filter', currentFilter);
 
         const r = await fetch(`${spaceUrl}/handles?${q}`);
-        if (!r.ok) { $('handlesBody').innerHTML = errRow('Failed to load handles'); return; }
+        if (!r.ok) { $('handlesBody').innerHTML = errRow('Failed to load keynames'); return; }
         const data = await r.json();
         renderTable(data);
         renderPagination(data);
@@ -769,7 +778,7 @@ function renderTable(r) {
     lastTotal = r.total || 0;
 
     if (!r.handles || !r.handles.length) {
-        tbody.innerHTML = '<tr><td colspan="5" style="padding:30px 17px;text-align:center;color:var(--text-muted);font-size:13px">No handles</td></tr>';
+        tbody.innerHTML = '<tr><td colspan="5" style="padding:30px 17px;text-align:center;color:var(--text-muted);font-size:13px">No keynames</td></tr>';
         updateBulkBar();
         return;
     }
@@ -800,10 +809,10 @@ function renderTable(r) {
 function renderPagination(r) {
     const el = $('handlesPagination');
     if (r.total_pages <= 1) {
-        el.innerHTML = `<span style="color:var(--text-muted)">${r.total} handle${r.total !== 1 ? 's' : ''}</span>`;
+        el.innerHTML = `<span style="color:var(--text-muted)">${r.total} keyname${r.total !== 1 ? 's' : ''}</span>`;
         return;
     }
-    el.innerHTML = `<span style="color:var(--text-muted)">${r.total} handles</span>
+    el.innerHTML = `<span style="color:var(--text-muted)">${r.total} keynames</span>
         <div class="flex items-center gap-1" style="margin-left:10px">
             <button onclick="loadHandles(${currentPage - 1})" class="btn-sm" ${currentPage <= 1 ? 'disabled' : ''}>&larr;</button>
             <span style="color:var(--text-muted);font-family:var(--mono);font-size:11px;padding:0 6px">${r.page}/${r.total_pages}</span>
@@ -891,7 +900,7 @@ function handleBulkFile(file) {
             const reqs = Array.isArray(parsed) ? parsed : (parsed.requests || [parsed]);
             if (!reqs.length) { showBulkResult('No requests found in file', false); return; }
             bulkFileData = reqs;
-            $('bulkPreviewCount').textContent = `${reqs.length} handle${reqs.length > 1 ? 's' : ''} from ${esc(file.name)}`;
+            $('bulkPreviewCount').textContent = `${reqs.length} keyname${reqs.length > 1 ? 's' : ''} from ${esc(file.name)}`;
             const preview = reqs.slice(0, 5).map(r => r.handle || '?');
             let txt = preview.join('\n');
             if (reqs.length > 5) txt += `\n... and ${reqs.length - 5} more`;
@@ -917,7 +926,7 @@ async function submitBulkFile() {
     try {
         const { ok, data } = await postJson('/requests', { requests: bulkFileData });
         if (ok) {
-            showBulkResult(`Staged ${data.total_added} handle(s)`, true);
+            showBulkResult(`Staged ${data.total_added} keyname(s)`, true);
             clearBulkFile();
             refreshPipeline();
             loadHandles(currentPage);
@@ -1039,7 +1048,7 @@ function getSelectionContext() {
 async function bulkAction(action) {
     if (action === 'remove') {
         const count = selectAllMode ? lastTotal : selectedHandles.size;
-        if (!confirm(`Remove ${count} staged handle(s)? This cannot be undone.`)) return;
+        if (!confirm(`Remove ${count} staged keyname(s)? This cannot be undone.`)) return;
     }
 
     const ctx = getSelectionContext();
@@ -1047,7 +1056,7 @@ async function bulkAction(action) {
     delete ctx._count;
 
     const labels = { park: 'Parking', unpark: 'Unparking', publish: 'Publishing', remove: 'Removing' };
-    logAction(`${labels[action] || action} ${n} handle(s)...`);
+    logAction(`${labels[action] || action} ${n} keyname(s)...`);
 
     try {
         let url, body;
@@ -1065,8 +1074,8 @@ async function bulkAction(action) {
 
         const { ok, data } = await postJson(url, body);
         if (ok) {
-            if (action === 'park' || action === 'unpark') logAction(`${action === 'park' ? 'Parked' : 'Unparked'} ${data.updated} handle(s)`);
-            else if (action === 'remove')                 logAction(`Removed ${data.removed} handle(s)`);
+            if (action === 'park' || action === 'unpark') logAction(`${action === 'park' ? 'Parked' : 'Unparked'} ${data.updated} keyname(s)`);
+            else if (action === 'remove')                 logAction(`Removed ${data.removed} keyname(s)`);
             else                                          logAction(`Published ${data.handles_published} certificate(s)${data.remaining > 0 ? ' (' + data.remaining + ' remaining)' : ''}`);
             clearSelection();
             loadHandles(currentPage);
