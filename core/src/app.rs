@@ -1741,7 +1741,9 @@ impl Operator {
     /// roots and did not change). Nothing is committed or broadcast on-chain.
     ///
     /// Does nothing unless a re-prove left the relays with a superseded
-    /// proof, and waits until the whole chain is proved again.
+    /// proof, and waits until the whole chain is proved again. An error means
+    /// a certificate was sent but is not yet what the relays serve; the
+    /// caller should try again later rather than immediately.
     pub async fn republish_root(&self, space: &SLabel) -> anyhow::Result<bool> {
         let local_space = self.get_local_space(space)?;
         let storage = local_space.storage();
@@ -1764,6 +1766,21 @@ impl Operator {
                 outcome.message_bytes
             ));
         }
+
+        // Sent is not accepted. A relay keeps the certificate it already has
+        // for a commitment unless the new one is anchored at a later block,
+        // and answers a duplicate with success either way. Resolving the space
+        // is what shows which proof it now serves: verification fails for as
+        // long as that is the superseded one.
+        let name = space.to_string();
+        self.resolve(&[name.as_str()]).await.map_err(|e| {
+            anyhow!(
+                "root certificate sent, but the relay still serves the old proof ({}); \
+                 it is replaced once the chain anchor advances",
+                e
+            )
+        })?;
+
         storage.set_root_republish(false).await?;
         log::info!("[{}] republished the root certificate with the new proof", space);
         Ok(true)
@@ -1860,9 +1877,6 @@ impl Operator {
             );
             return Ok((0, total));
         }
-        // Every message leads with the root certificate, so this one already
-        // delivered the current proof.
-        storage.set_root_republish(false).await?;
 
         // Determine temp vs final per handle based on confirmed idx
         let mut temp_names = Vec::new();

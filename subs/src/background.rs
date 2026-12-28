@@ -4,7 +4,8 @@
 //! and polls user-initiated prover jobs for completion, plus an optional
 //! registry loop that pulls, stages, acknowledges and publishes.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use spaces_protocol::slabel::SLabel;
 use crate::state::AppState;
 use crate::routes::commits::PUBLISH_BATCH_SIZE;
@@ -15,6 +16,10 @@ const POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Interval between polls when waiting for a prover job to complete.
 const JOB_POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How long to wait before sending a re-proved space's root certificate again
+/// after the relays did not take it.
+const ROOT_REPUBLISH_RETRY: Duration = Duration::from_secs(120);
 
 /// Interval between registry loop iterations.
 ///
@@ -154,12 +159,37 @@ async fn proving_loop(state: AppState) {
     // Small delay to let the server finish starting
     tokio::time::sleep(Duration::from_secs(2)).await;
 
+    // When a root certificate republish last failed, per space. A relay only
+    // takes the new certificate once the chain anchor has moved on, so a
+    // failed attempt is retried on this slower clock, not every pass: each
+    // attempt is a ~225 KB message.
+    let mut root_republish_failed: HashMap<SLabel, Instant> = HashMap::new();
+
     loop {
         // Before the prover check: receipts can also arrive through
         // /proving/fulfill, with no prover endpoint configured at all.
         for space in &state.operator.list_spaces() {
-            if let Err(e) = state.operator.republish_root(space).await {
-                tracing::warn!("[{}] Could not republish root certificate: {}", space, e);
+            if root_republish_failed
+                .get(space)
+                .is_some_and(|at| at.elapsed() < ROOT_REPUBLISH_RETRY)
+            {
+                continue;
+            }
+            match state.operator.republish_root(space).await {
+                Ok(true) => {
+                    tracing::info!("[{}] Root certificate republished with the new proof", space);
+                    root_republish_failed.remove(space);
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(
+                        "[{}] Root certificate not republished yet, retrying in {}s: {}",
+                        space,
+                        ROOT_REPUBLISH_RETRY.as_secs(),
+                        e
+                    );
+                    root_republish_failed.insert(space.clone(), Instant::now());
+                }
             }
         }
 
