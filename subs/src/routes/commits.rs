@@ -381,6 +381,13 @@ pub struct PipelineResponse {
     /// How many proofs this commitment needs in total: the first commitment
     /// after genesis needs only a step, later ones need step + fold.
     pub proof_total: Option<usize>,
+    /// Index of the commitment the next proof belongs to. Not always the
+    /// latest one: a chain being re-proved works up from the first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof_commitment_idx: Option<usize>,
+    /// "step" or "fold", for the next proof.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub proof_kind: Option<&'static str>,
     /// Prover-side id of the in-flight job, so it can be correlated with the
     /// prover's own logs and with the runpod proxy.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -423,16 +430,22 @@ pub async fn get_pipeline_status(
     // is a single step proof and later ones are step + fold.
     let mut proof_index = None;
     let mut proof_total = None;
+    let mut proof_commitment_idx = None;
+    let mut proof_kind = None;
     let mut active_job_id: Option<String> = None;
 
-    let proving_job_active = if let Some(idx) = status.commitment_idx {
+    let proving_job_active = if status.commitment_idx.is_some() {
         if let Ok(Some(req)) = state.operator.get_next_proving_request(&space_label).await {
             let cid = req.commitment_id();
             let is_fold = matches!(&req, subs_types::ProvingRequest::Fold { .. });
             let kind = if is_fold { "fold" } else { "step" };
 
-            proof_total = Some(if idx >= 2 { 2 } else { 1 });
+            // Counted for the commitment this proof belongs to, which during
+            // a chain re-prove is an earlier one than the latest.
+            proof_total = Some(if req.idx() >= 2 { 2 } else { 1 });
             proof_index = Some(if is_fold { 2 } else { 1 });
+            proof_commitment_idx = Some(req.idx());
+            proof_kind = Some(kind);
 
             let job_key = format!("job:{}:{}:{}", space, cid, kind);
             active_job_id = state.config.get(&job_key).unwrap_or(None);
@@ -464,6 +477,8 @@ pub async fn get_pipeline_status(
             .is_some(),
         proof_index,
         proof_total,
+        proof_commitment_idx,
+        proof_kind,
         proving_job_id: active_job_id,
         proving_progress,
     }))

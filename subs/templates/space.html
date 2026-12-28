@@ -542,13 +542,22 @@ function renderActions(r) {
         }
         if (r.prover_configured) {
             if (r.proving_job_active) {
+                // Two different counts must not sit side by side: "1 of 2" is
+                // this commitment's step and fold, while the pending total
+                // spans the whole chain. When the queue covers more than this
+                // commitment, name the proof and count what is left instead.
                 const total = r.pending_proofs || 0;
+                const ownLeft = (r.proof_total || 1) - (r.proof_index || 1) + 1;
+                const status = (total > ownLeft && r.proof_commitment_idx != null)
+                    ? `Proving commitment #${r.proof_commitment_idx} (${r.proof_kind} proof)...`
+                        // A chain run already states the count on the line above.
+                        + (r.reprove_active ? '' : ` <span style="color:var(--text-muted)">${total} proofs left in the chain</span>`)
+                    : `Generating proof${proofLabel}...`;
                 h += `<div class="flex items-center gap-2" style="color:var(--accent)">
                     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" class="animate-spin">
                         <circle opacity="0.25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
                         <path opacity="0.75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/></svg>
-                    <span style="font-size:13px">Generating proof${proofLabel}...
-                        <span style="color:var(--text-muted)">(${total} pending)</span></span></div>`;
+                    <span style="font-size:13px">${status}</span></div>`;
                 h += renderProvingProgress(r.proving_progress, r.proving_job_id);
             }
             // The pre-prove estimate is not rendered. It is persisted on the
