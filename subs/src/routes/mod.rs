@@ -59,6 +59,7 @@ pub fn router() -> Router<AppState> {
         .route("/spaces/:space/proving/next", get(proving::get_next))
         .route("/spaces/:space/proving/fulfill", post(proving::fulfill))
         .route("/spaces/:space/proving/push", post(proving::push_to_prover))
+        .route("/spaces/:space/proving/reprove", post(proving::reprove_all))
         .route("/spaces/:space/proving/poll", post(proving::poll_prover))
         .route("/spaces/:space/proving/cancel", post(proving::cancel_proving))
         .route("/spaces/:space/proving/estimate", get(proving::get_estimate))

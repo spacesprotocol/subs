@@ -75,7 +75,9 @@
                         </div>
                         <span style="font-family:var(--mono);font-size:15px;font-weight:700;color:var(--text-primary)">{{ space.space }}</span>
                     </div>
-                    {% if space.has_groth16 %}
+                    {% if space.stale_receipts > 0 %}
+                    <span class="status-badge status-proving" title="Proofs were made for an older circuit">Needs re-proving</span>
+                    {% else if space.has_groth16 %}
                     <span class="status-badge status-committed">SNARK</span>
                     {% else if space.has_receipt %}
                     <span class="status-badge status-published">STARK</span>

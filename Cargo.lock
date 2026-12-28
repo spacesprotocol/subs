@@ -167,15 +167,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "arbitrary"
-version = "1.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c3d036a3c4ab069c7b410a2ce876bd74808d2d0888a82667669f8e783a898bf1"
-dependencies = [
- "derive_arbitrary",
-]
-
-[[package]]
 name = "ark-bn254"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1164,7 +1155,7 @@ dependencies = [
  "tar",
  "tempfile",
  "which",
- "zip 0.6.6",
+ "zip",
 ]
 
 [[package]]
@@ -1276,8 +1267,7 @@ dependencies = [
 [[package]]
 name = "borsh_utils"
 version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28ebda136b0227305e330f75478e07616e066de59c05fab7db4318497e8813b4"
+source = "git+https://github.com/spacesprotocol/spaces.git#16fb1f54afe062cf71a4498298ace7624504e454"
 dependencies = [
  "bitcoin",
  "borsh",
@@ -1285,8 +1275,9 @@ dependencies = [
 
 [[package]]
 name = "borsh_utils"
-version = "0.4.2"
-source = "git+https://github.com/spacesprotocol/spaces.git#16fb1f54afe062cf71a4498298ace7624504e454"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9bbaebb37e701245277c705cb08726c6f04a2d8bebd5464cac6d8ba17e8a47e"
 dependencies = [
  "bitcoin",
  "borsh",
@@ -1941,17 +1932,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "derive_arbitrary"
-version = "1.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1e567bd82dcff979e4b03460c307b3cdc9e96fde3d73bed1496d2bc75d9dd62a"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "derive_builder"
 version = "0.20.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2104,20 +2084,6 @@ name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
-
-[[package]]
-name = "downloader"
-version = "0.2.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ac1e888d6830712d565b2f3a974be3200be9296bc1b03db8251a4cbf18a4a34"
-dependencies = [
- "digest 0.10.7",
- "futures",
- "rand 0.8.7",
- "reqwest",
- "thiserror 1.0.69",
- "tokio",
-]
 
 [[package]]
 name = "duplicate"
@@ -2279,9 +2245,9 @@ dependencies = [
 
 [[package]]
 name = "fabric-resolver"
-version = "0.2.10"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0371a013e1e57d79961cb55131e40f4ec0f0a40d22da2a67084a3c96ae645c02"
+checksum = "c7ddbdaa3ce1372af15909d6bb5e5879cf1d626fd8528a3b88540712fc3909bf"
 dependencies = [
  "borsh",
  "dashmap",
@@ -2293,14 +2259,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "spaces_nums 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "spaces_nums 0.5.0",
  "tokio",
 ]
 
 [[package]]
 name = "fabric-resolver"
-version = "0.2.10"
-source = "git+https://github.com/spacesprotocol/certrelay.git#fb446487af4f9702109999f96d2ec11d3dd0b0ef"
+version = "0.4.0"
+source = "git+https://github.com/spacesprotocol/certrelay.git#42e549fca395bfc3ffaef49c9991675fa865aa8c"
 dependencies = [
  "borsh",
  "dashmap",
@@ -2309,7 +2275,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "spaces_nums 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "spaces_nums 0.5.0",
 ]
 
 [[package]]
@@ -3582,6 +3548,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "45aec2360b3933207e27908049d8e4df4e476b58180afb1e56b2a4fb72efe4ba"
 dependencies = [
  "liblzma-sys",
+ "num_cpus",
 ]
 
 [[package]]
@@ -3623,9 +3590,9 @@ dependencies = [
 
 [[package]]
 name = "libveritas"
-version = "0.4.4"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a67d531fc885f700a8e0082e62895fe2360c98b92efa39b6a450f881ff258ed3"
+checksum = "3f3ade935e9a689d20f9063ac05d3c7815ccbeeef963401b50e5d0bfa7bce48f"
 dependencies = [
  "base64 0.22.1",
  "borsh",
@@ -3633,11 +3600,10 @@ dependencies = [
  "libveritas_zk",
  "risc0-zkvm",
  "serde",
- "serde_json",
- "sip7 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sip7 0.5.0",
  "spacedb",
- "spaces_nums 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "spaces_protocol 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "spaces_nums 0.5.0",
+ "spaces_protocol 0.5.0",
 ]
 
 [[package]]
@@ -4309,6 +4275,49 @@ dependencies = [
 ]
 
 [[package]]
+name = "phf"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c1562dc717473dbaa4c1f85a36410e03c047b2e7df7f45ee938fbef64ae7fadf"
+dependencies = [
+ "phf_macros",
+ "phf_shared",
+ "serde",
+]
+
+[[package]]
+name = "phf_generator"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "135ace3a761e564ec88c03a77317a7c6b80bb7f7135ef2544dbe054243b89737"
+dependencies = [
+ "fastrand",
+ "phf_shared",
+]
+
+[[package]]
+name = "phf_macros"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "812f032b54b1e759ccd5f8b6677695d5268c588701effba24601f6932f8269ef"
+dependencies = [
+ "phf_generator",
+ "phf_shared",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "phf_shared"
+version = "0.13.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e57fef6bc5981e38c2ce2d63bfa546861309f875b8a75f092d1d54ae2d64f266"
+dependencies = [
+ "siphasher",
+]
+
+[[package]]
 name = "pin-project"
 version = "1.1.13"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4924,8 +4933,8 @@ dependencies = [
 
 [[package]]
 name = "relay"
-version = "0.2.10"
-source = "git+https://github.com/spacesprotocol/certrelay.git#fb446487af4f9702109999f96d2ec11d3dd0b0ef"
+version = "0.4.0"
+source = "git+https://github.com/spacesprotocol/certrelay.git#42e549fca395bfc3ffaef49c9991675fa865aa8c"
 dependencies = [
  "anyhow",
  "axum 0.8.3",
@@ -4934,7 +4943,7 @@ dependencies = [
  "borsh",
  "clap",
  "env_logger",
- "fabric-resolver 0.2.10 (git+https://github.com/spacesprotocol/certrelay.git)",
+ "fabric-resolver 0.4.0 (git+https://github.com/spacesprotocol/certrelay.git)",
  "governor",
  "hex",
  "ipnet",
@@ -4948,9 +4957,9 @@ dependencies = [
  "sha2",
  "spacedb",
  "spaces_checkpoint",
- "spaces_client 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "spaces_nums 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "spaces_protocol 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "spaces_client 0.5.0",
+ "spaces_nums 0.5.0",
+ "spaces_protocol 0.5.0",
  "tokio",
  "toml",
  "tower-http",
@@ -5022,9 +5031,9 @@ checksum = "3df6368f71f205ff9c33c076d170dd56ebf68e8161c733c0caa07a7a5509ed53"
 
 [[package]]
 name = "risc0-binfmt"
-version = "3.0.5"
+version = "3.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d836c6ad82f4ced7c61d5feedf905a17780312e393aa681d29cc0bbc5131672b"
+checksum = "6b93e36f8e78ea163b0f69c84a2f858ba1c1be27676c2f8c44fda463cac353d1"
 dependencies = [
  "anyhow",
  "borsh",
@@ -5044,9 +5053,9 @@ dependencies = [
 
 [[package]]
 name = "risc0-build"
-version = "3.0.6"
+version = "3.0.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bd8216cdd9f573808a94769767480b06ad1e74ae60841c9582fdf51b8e29ba53"
+checksum = "b784da63f264258c697bbeb46119a5a9f4910e60bd63f6ecc37d5a0fc6a313b1"
 dependencies = [
  "anyhow",
  "cargo_metadata",
@@ -5082,9 +5091,9 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-keccak"
-version = "4.0.6"
+version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c731e12429eb4457e1ddc69c56ee7343a1e10b86e4aa55bc8f4d2b13734abb9"
+checksum = "a440e2f46c4aaa8cc88257854548e575651a698aa0a6483d608973478ab90d3e"
 dependencies = [
  "anyhow",
  "bytemuck",
@@ -5104,9 +5113,9 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-keccak-sys"
-version = "4.0.3"
+version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ca44fa0f46c2d0a2a3cbbb8cdfb9bc7941ec9baea0d1c8dff5e6710d890aee2"
+checksum = "d9f6621d6259b36e68ea0118e03b64774e05ae1a592f3296c5ab7ad13f717d1d"
 dependencies = [
  "cc",
  "cust",
@@ -5120,35 +5129,47 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-recursion"
-version = "4.0.5"
+version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "40dd640122abcc67d4d4e4f055c68cbc3ad2efb8589c65c2b23d354632971b60"
+checksum = "251c24206d03ed241cf81c07e270801af13b36451342fbd8d18bd33ca3481f15"
 dependencies = [
  "anyhow",
  "bytemuck",
  "cfg-if",
  "cust",
- "downloader",
- "hex",
  "lazy-regex",
+ "liblzma",
  "metal",
+ "phf",
  "rand 0.9.5",
  "rayon",
+ "risc0-circuit-recursion-control-zkrs",
  "risc0-circuit-recursion-sys",
+ "risc0-circuit-recursion-zkrs",
  "risc0-core",
  "risc0-sys",
  "risc0-zkp",
  "serde",
  "sha2",
  "tracing",
- "zip 2.4.2",
+]
+
+[[package]]
+name = "risc0-circuit-recursion-control-zkrs"
+version = "4.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "87c9d69a85915acc468be35fcc7230228f225f1e233e81588524194091b157bf"
+dependencies = [
+ "liblzma",
+ "phf",
+ "tar",
 ]
 
 [[package]]
 name = "risc0-circuit-recursion-sys"
-version = "4.0.3"
+version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d75beadf2a106377bb16bd000d3bde141b12c08aa47ba80c28e4068f379bb1ab"
+checksum = "18e645329e7ebe97214b64201de06142edefaa3219e175aefa57d149a5c7d025"
 dependencies = [
  "glob",
  "risc0-build-kernel",
@@ -5158,10 +5179,21 @@ dependencies = [
 ]
 
 [[package]]
-name = "risc0-circuit-rv32im"
-version = "4.0.5"
+name = "risc0-circuit-recursion-zkrs"
+version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb11231aa4b74bcc0c8d16597893fbd7ea6f6a9ebbc35e16bfd06b467c7ee104"
+checksum = "25e6efbd89d0238b792fe129f003a3b0ba4e9853579fc6ea5c8161b50868795a"
+dependencies = [
+ "liblzma",
+ "phf",
+ "tar",
+]
+
+[[package]]
+name = "risc0-circuit-rv32im"
+version = "4.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d0050eb6efd3ddb4ddbfbc115e791d9aa22490a4182198a269992e80a651ecd4"
 dependencies = [
  "anyhow",
  "bit-vec",
@@ -5193,9 +5225,9 @@ dependencies = [
 
 [[package]]
 name = "risc0-circuit-rv32im-sys"
-version = "4.0.3"
+version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e93ed1e691220660df5ac7af4864d8cf8a42e7fe615ef27171652658ec8cb9f1"
+checksum = "27dfc34b92ac1f128184e948c9dde9a7eba2faa59fcc6d34d1555914632b4361"
 dependencies = [
  "cc",
  "cust",
@@ -5221,9 +5253,9 @@ dependencies = [
 
 [[package]]
 name = "risc0-groth16"
-version = "3.0.5"
+version = "3.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0ca702ea7d0162766defe7ed6a79bda4a747ad9e2684000a6edd14df0a6d1f3"
+checksum = "b1086fd13cb9721108f2063f07d8e05dc1db5be927acf7958edf4f117d4f8e34"
 dependencies = [
  "anyhow",
  "ark-bn254",
@@ -5263,9 +5295,9 @@ dependencies = [
 
 [[package]]
 name = "risc0-sys"
-version = "1.5.0"
+version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "960c8295fbb87e1e73e332f8f7de2fba0252377575042d9d3e9a4eb50a38e078"
+checksum = "5adc13370a09ba9432afcbe69719975eb52029bf2e4b45242b7a7fceffd1f0f4"
 dependencies = [
  "anyhow",
  "blst",
@@ -5287,9 +5319,9 @@ dependencies = [
 
 [[package]]
 name = "risc0-zkp"
-version = "3.0.5"
+version = "3.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "21c0c921e5e2d44197940d387a45e29c6165e318b5a168fdfdbd50f50ba03678"
+checksum = "34b077406ce8fcf21a28052958936aa8c8653cd7b00df59a62574811e39bd3ce"
 dependencies = [
  "anyhow",
  "blake2",
@@ -5319,9 +5351,9 @@ dependencies = [
 
 [[package]]
 name = "risc0-zkvm"
-version = "3.0.6"
+version = "3.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5d4f24ec767f71a1663a4d24cf9d02b6bfee44c64647cae677227817051007a"
+checksum = "4be6cce26f6f4b2513dcfb3a682a56d2104fc184e161ba56680dce11476facb9"
 dependencies = [
  "addr2line 0.24.2",
  "anyhow",
@@ -5649,9 +5681,9 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "rzup"
-version = "0.5.2"
+version = "0.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96909a7ea8fdf7e18da727d7facbc43eea8a4f77635e7ec75a69794dede16fb6"
+checksum = "01f82c8e0b93a6f1fc3be9b5668bbd8a39d73435514ee1fffbe2ae1332cd1e5e"
 dependencies = [
  "hex",
  "rsa",
@@ -6023,25 +6055,31 @@ checksum = "3a219298ac11a56ea9a6d2120044824d6f01aeb034955e7af7bc16858527deea"
 [[package]]
 name = "sip7"
 version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac8c8ef021d5ecf95ebff7d2a77cb6c342664948ffeaaa20b444b43dc59499cf"
-dependencies = [
- "base64 0.22.1",
- "hex",
- "serde",
- "spaces_protocol 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
-]
-
-[[package]]
-name = "sip7"
-version = "0.4.2"
 source = "git+https://github.com/spacesprotocol/spaces.git#16fb1f54afe062cf71a4498298ace7624504e454"
 dependencies = [
  "base64 0.22.1",
  "hex",
  "serde",
- "spaces_protocol 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
+ "spaces_protocol 0.4.2",
 ]
+
+[[package]]
+name = "sip7"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ef64672ba6c346ddeb0b6b6d56231719df72e81787bfca76ac10efb8cc249bb"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "serde",
+ "spaces_protocol 0.5.0",
+]
+
+[[package]]
+name = "siphasher"
+version = "1.0.6"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "cec46f711611ccc34f2e73b2c8a1ae785dc993c84467a374c7f9f70cc30acfb5"
 
 [[package]]
 name = "slab"
@@ -6107,9 +6145,9 @@ dependencies = [
 
 [[package]]
 name = "spaces_checkpoint"
-version = "0.4.2"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a5038307c3af86aea0ac29e8cec40529e1547ab98e074fd081728a59f84e831"
+checksum = "6e82810d4f4f87083f7d0e93b696c5792255b5dff69f5523e1d26c26314a386b"
 dependencies = [
  "anyhow",
  "clap",
@@ -6119,7 +6157,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "spacedb",
- "spaces_protocol 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "spaces_protocol 0.5.0",
  "tar",
  "tracing",
  "ureq",
@@ -6128,13 +6166,48 @@ dependencies = [
 [[package]]
 name = "spaces_client"
 version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0aefba9bd66c53497bf718bf54cb7aff3591b9395ab42cbd47b83a6209022754"
+source = "git+https://github.com/spacesprotocol/spaces.git#16fb1f54afe062cf71a4498298ace7624504e454"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "borsh",
- "borsh_utils 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "borsh_utils 0.4.2",
+ "clap",
+ "colored",
+ "directories 5.0.1",
+ "env_logger",
+ "futures",
+ "hex",
+ "hyper 0.14.32",
+ "jsonrpsee",
+ "log",
+ "qrcode",
+ "rand 0.8.7",
+ "reqwest",
+ "rusqlite",
+ "serde",
+ "serde_json",
+ "sip7 0.4.2",
+ "spacedb",
+ "spaces_nums 0.4.2",
+ "spaces_protocol 0.4.2",
+ "spaces_wallet 0.4.2",
+ "tabled",
+ "threadpool",
+ "tokio",
+ "tower 0.4.13",
+]
+
+[[package]]
+name = "spaces_client"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6ee8d30a1ab0eab64d7a84b000b1585b02fdd1259ccc266081b1c1f7fab6e91c"
+dependencies = [
+ "anyhow",
+ "base64 0.22.1",
+ "borsh",
+ "borsh_utils 0.5.0",
  "clap",
  "colored",
  "directories 5.0.1",
@@ -6151,66 +6224,15 @@ dependencies = [
  "schemars 0.8.22",
  "serde",
  "serde_json",
- "sip7 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "sip7 0.5.0",
  "spacedb",
- "spaces_nums 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "spaces_protocol 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "spaces_wallet 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "spaces_nums 0.5.0",
+ "spaces_protocol 0.5.0",
+ "spaces_wallet 0.5.0",
  "tabled",
  "threadpool",
  "tokio",
  "tower 0.4.13",
-]
-
-[[package]]
-name = "spaces_client"
-version = "0.4.2"
-source = "git+https://github.com/spacesprotocol/spaces.git#16fb1f54afe062cf71a4498298ace7624504e454"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "borsh",
- "borsh_utils 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
- "clap",
- "colored",
- "directories 5.0.1",
- "env_logger",
- "futures",
- "hex",
- "hyper 0.14.32",
- "jsonrpsee",
- "log",
- "qrcode",
- "rand 0.8.7",
- "reqwest",
- "rusqlite",
- "serde",
- "serde_json",
- "sip7 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
- "spacedb",
- "spaces_nums 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
- "spaces_protocol 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
- "spaces_wallet 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
- "tabled",
- "threadpool",
- "tokio",
- "tower 0.4.13",
-]
-
-[[package]]
-name = "spaces_nums"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb3b0c85060c1690e0efa2e7725b9f19db59a7b968cdf04409de23ea8ba19562"
-dependencies = [
- "bech32",
- "bitcoin",
- "borsh",
- "borsh_utils 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "hex",
- "log",
- "serde",
- "spaces_protocol 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
 ]
 
 [[package]]
@@ -6221,23 +6243,27 @@ dependencies = [
  "bech32",
  "bitcoin",
  "borsh",
- "borsh_utils 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
+ "borsh_utils 0.4.2",
  "hex",
  "log",
  "serde",
- "spaces_protocol 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
+ "spaces_protocol 0.4.2",
 ]
 
 [[package]]
-name = "spaces_protocol"
-version = "0.4.2"
+name = "spaces_nums"
+version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "040d97852437f1454dcf58c33bbaa1f3cb90f91c7549257136e0bb3289e21fc6"
+checksum = "f2ff1ee15ee67cf4ebcc6d0563b660629e13e5ad98213b987e0af3f059cbbc3d"
 dependencies = [
+ "bech32",
  "bitcoin",
  "borsh",
- "borsh_utils 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "borsh_utils 0.5.0",
+ "hex",
+ "log",
  "serde",
+ "spaces_protocol 0.5.0",
 ]
 
 [[package]]
@@ -6247,7 +6273,19 @@ source = "git+https://github.com/spacesprotocol/spaces.git#16fb1f54afe062cf71a44
 dependencies = [
  "bitcoin",
  "borsh",
- "borsh_utils 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
+ "borsh_utils 0.4.2",
+ "serde",
+]
+
+[[package]]
+name = "spaces_protocol"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af85dd2d23810b1109be76a6e86eade722039fc32db7b1caadce006a16845d68"
+dependencies = [
+ "bitcoin",
+ "borsh",
+ "borsh_utils 0.5.0",
  "serde",
 ]
 
@@ -6263,28 +6301,10 @@ dependencies = [
  "hex",
  "serde_json",
  "spacedb",
- "spaces_client 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
- "spaces_protocol 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
+ "spaces_client 0.4.2",
+ "spaces_protocol 0.4.2",
  "tokio",
- "zip 0.6.6",
-]
-
-[[package]]
-name = "spaces_wallet"
-version = "0.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ff8cad68c63844fe86de952a207b6df5908968d662a59b122439b53102d798d7"
-dependencies = [
- "anyhow",
- "bdk_wallet_backport",
- "bech32",
- "bitcoin",
- "borsh",
- "secp256k1",
- "serde",
- "serde_json",
- "spaces_nums 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "spaces_protocol 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "zip",
 ]
 
 [[package]]
@@ -6300,8 +6320,26 @@ dependencies = [
  "secp256k1",
  "serde",
  "serde_json",
- "spaces_nums 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
- "spaces_protocol 0.4.2 (git+https://github.com/spacesprotocol/spaces.git)",
+ "spaces_nums 0.4.2",
+ "spaces_protocol 0.4.2",
+]
+
+[[package]]
+name = "spaces_wallet"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b8dbffb5a20f43ea4a76c565b5ab40e6688d1b6319f3ee4f2f74de293cc7f91e"
+dependencies = [
+ "anyhow",
+ "bdk_wallet_backport",
+ "bech32",
+ "bitcoin",
+ "borsh",
+ "secp256k1",
+ "serde",
+ "serde_json",
+ "spaces_nums 0.5.0",
+ "spaces_protocol 0.5.0",
 ]
 
 [[package]]
@@ -6409,10 +6447,10 @@ dependencies = [
  "rusqlite",
  "serde",
  "serde_json",
- "spaces_client 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "spaces_protocol 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "spaces_client 0.5.0",
+ "spaces_protocol 0.5.0",
  "spaces_testutil",
- "spaces_wallet 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "spaces_wallet 0.5.0",
  "subs-core",
  "subs-types",
  "tokio",
@@ -6429,7 +6467,7 @@ dependencies = [
  "bitcoin",
  "borsh",
  "env_logger",
- "fabric-resolver 0.2.10 (registry+https://github.com/rust-lang/crates.io-index)",
+ "fabric-resolver 0.4.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "hex",
  "libveritas",
  "libveritas_zk",
@@ -6439,11 +6477,11 @@ dependencies = [
  "serde",
  "serde_json",
  "spacedb",
- "spaces_client 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "spaces_nums 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
- "spaces_protocol 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "spaces_client 0.5.0",
+ "spaces_nums 0.5.0",
+ "spaces_protocol 0.5.0",
  "spaces_testutil",
- "spaces_wallet 0.4.2 (registry+https://github.com/rust-lang/crates.io-index)",
+ "spaces_wallet 0.5.0",
  "subs-prover",
  "subs-types",
  "tempfile",
@@ -7828,39 +7866,10 @@ dependencies = [
 ]
 
 [[package]]
-name = "zip"
-version = "2.4.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fabe6324e908f85a1c52063ce7aa26b68dcb7eb6dbc83a2d148403c9bc3eba50"
-dependencies = [
- "arbitrary",
- "crc32fast",
- "crossbeam-utils",
- "displaydoc",
- "flate2",
- "indexmap 2.14.0",
- "memchr",
- "thiserror 2.0.19",
- "zopfli",
-]
-
-[[package]]
 name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
-
-[[package]]
-name = "zopfli"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f05cd8797d63865425ff89b5c4a48804f35ba0ce8d125800027ad6017d2b5249"
-dependencies = [
- "bumpalo",
- "crc32fast",
- "log",
- "simd-adler32",
-]
 
 [[package]]
 name = "zstd"

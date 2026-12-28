@@ -155,6 +155,14 @@ async fn proving_loop(state: AppState) {
     tokio::time::sleep(Duration::from_secs(2)).await;
 
     loop {
+        // Before the prover check: receipts can also arrive through
+        // /proving/fulfill, with no prover endpoint configured at all.
+        for space in &state.operator.list_spaces() {
+            if let Err(e) = state.operator.republish_root(space).await {
+                tracing::warn!("[{}] Could not republish root certificate: {}", space, e);
+            }
+        }
+
         let prover_endpoint = match state.config.prover_endpoint() {
             Ok(Some(url)) => url,
             _ => {
@@ -168,9 +176,17 @@ async fn proving_loop(state: AppState) {
         let mut did_work = false;
 
         for space in &spaces {
+            let reprove_key = crate::routes::proving::reprove_key(&space.to_string());
             let request = match state.operator.get_next_proving_request(space).await {
                 Ok(Some(r)) => r,
-                Ok(None) => continue,
+                Ok(None) => {
+                    // Nothing left to prove, so a chain run is finished.
+                    if state.config.get(&reprove_key).unwrap_or(None).is_some() {
+                        tracing::info!("[{}] Chain re-proved", space);
+                        let _ = state.config.delete(&reprove_key);
+                    }
+                    continue;
+                }
                 Err(e) => {
                     tracing::warn!("[{}] Error checking proving request: {}", space, e);
                     continue;
@@ -204,6 +220,29 @@ async fn proving_loop(state: AppState) {
                     Ok(false) => {}
                     Err(e) => {
                         tracing::warn!("[{}] Poll error for job {}: {}", space, job_id, e);
+                    }
+                }
+            } else if state.config.get(&reprove_key).unwrap_or(None).is_some() {
+                // A chain run is on and the previous receipt has landed:
+                // submit the next proof without waiting for the operator.
+                match crate::routes::proving::submit_proving_request(
+                    &state,
+                    &prover_endpoint,
+                    prover_auth_token.as_deref(),
+                    &space.to_string(),
+                    &request,
+                )
+                .await
+                {
+                    Ok(job_id) => tracing::info!(
+                        "[{}] Submitted {} proof for commitment #{} (job {})",
+                        space, kind, request.idx(), job_id
+                    ),
+                    Err(e) => {
+                        // Stop rather than retry every pass against a prover
+                        // that is refusing work; the operator restarts the run.
+                        tracing::error!("[{}] Chain re-prove stopped: {}", space, e);
+                        let _ = state.config.delete(&reprove_key);
                     }
                 }
             } else {
@@ -324,6 +363,10 @@ async fn poll_job(
             let err = job.error.unwrap_or_else(|| "unknown".to_string());
             tracing::error!("[{}] Proving job {} failed: {}", space, job_id, err);
             let _ = state.config.delete(job_key);
+            // A chain run does not resubmit a proof the prover just failed.
+            let _ = state
+                .config
+                .delete(&crate::routes::proving::reprove_key(&space.to_string()));
             anyhow::bail!("prover job failed: {}", err);
         }
         _ => Ok(false),

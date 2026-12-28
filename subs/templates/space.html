@@ -520,6 +520,26 @@ function renderActions(r) {
         const proofLabel = (r.proof_index && r.proof_total && r.proof_total > 1)
             ? ` ${r.proof_index} of ${r.proof_total}`
             : '';
+        // Receipts are bound to the circuit that made them. After an upgrade
+        // the old ones stop verifying and the server queues those proofs
+        // again; say so, or an already-published space asking for proofs
+        // looks like a fault.
+        const stale = r.stale_receipts || 0;
+        const pendingProofs = r.pending_proofs || 0;
+        // Rollback only applies to a commitment that has not been broadcast.
+        const canRollback = !r.txid;
+        if (stale > 0) {
+            h += `<div class="alert alert-warning" style="margin-bottom:10px">
+                <div style="font-weight:600;margin-bottom:4px">This space needs re-proving for the new circuit</div>
+                <p style="font-size:12px;color:var(--text-muted)">${stale} stored proof${stale > 1 ? 's were' : ' was'} made
+                    for an older circuit and no longer verif${stale > 1 ? 'y' : 'ies'}. Commitments and their roots are
+                    unchanged; only the proofs are redone, from the first commitment to the latest.
+                    Certificates cannot be issued until this finishes.</p></div>`;
+        }
+        if (r.reprove_active) {
+            h += `<div style="font-size:12px;color:var(--text-muted);margin-bottom:8px">Proving the whole chain:
+                ${pendingProofs} proof${pendingProofs === 1 ? '' : 's'} left. Each is submitted as the previous one lands.</div>`;
+        }
         if (r.prover_configured) {
             if (r.proving_job_active) {
                 const total = r.pending_proofs || 0;
@@ -539,13 +559,20 @@ function renderActions(r) {
             // read ~43% low against a measured proof. The live progress in
             // renderProvingProgress supersedes it.
             if (!r.proving_job_active) {
+                // More than one proof outstanding: offer to run them all
+                // rather than one press per proof. A chain run between jobs
+                // shows neither button — the next proof is seconds away.
+                const single = `<button onclick="startProving()" class="${pendingProofs > 1 ? 'btn-secondary' : 'btn-primary'}">Prove${pendingProofs > 1 ? ' next' : (proofLabel ? ' ' + proofLabel.trim() : '')}</button>`;
+                const all = pendingProofs > 1
+                    ? `<button onclick="reproveAll()" class="btn-primary">${stale > 0 ? 'Re-prove' : 'Prove'} all (${pendingProofs})</button>`
+                    : '';
                 h += `<div class="flex gap-3" style="margin-top:10px">
-                    <button onclick="startProving()" class="btn-primary">Prove${proofLabel ? ' ' + proofLabel.trim() : ''}</button>
-                    <button onclick="rollbackLocal()" class="btn-secondary">Rollback</button></div>`;
+                    ${r.reprove_active ? '' : all + single}
+                    ${canRollback ? '<button onclick="rollbackLocal()" class="btn-secondary">Rollback</button>' : ''}</div>`;
             } else {
                 h += `<div class="flex gap-3" style="margin-top:10px">
-                    <button onclick="cancelProving()" class="btn-secondary">Cancel Job</button>
-                    <button onclick="rollbackLocal()" class="btn-sm">Rollback Local</button></div>`;
+                    <button onclick="cancelProving()" class="btn-secondary">${r.reprove_active ? 'Stop' : 'Cancel Job'}</button>
+                    ${canRollback ? '<button onclick="rollbackLocal()" class="btn-sm">Rollback Local</button>' : ''}</div>`;
             }
         } else {
             h += `<div class="alert alert-warning">
@@ -634,6 +661,17 @@ async function startProving() {
         const { ok, data } = await api(`${spaceUrl}/proving/push`, { method: 'POST' });
         if (ok && data.success) { logAction(`Proving job submitted: ${data.job_id}`); refreshPipeline(); }
         else logAction(`Error: ${data.message || JSON.stringify(data)}`);
+    } catch (e) { logAction(e.message); }
+}
+
+// Prove everything pending, first commitment to latest. The server submits the
+// first proof now and each following one as the previous receipt lands.
+async function reproveAll() {
+    logAction('Starting chain proving...');
+    try {
+        const { ok, data } = await api(`${spaceUrl}/proving/reprove`, { method: 'POST' });
+        if (ok && data.success) { logAction(`First proving job submitted: ${data.job_id}`); refreshPipeline(); }
+        else logAction(`Error: ${data.message || data.error || JSON.stringify(data)}`);
     } catch (e) { logAction(e.message); }
 }
 

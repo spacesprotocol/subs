@@ -151,6 +151,8 @@ pub struct PipelineStatus {
     pub unpublished: usize,
     /// Number of pending proofs across all commitments
     pub pending_proofs: usize,
+    /// Of `pending_proofs`, how many replace a proof made for an older circuit
+    pub stale_receipts: usize,
     /// Proving estimate for the current commitment (JSON EstimateResult)
     pub estimate: Option<serde_json::Value>,
 }
@@ -217,7 +219,7 @@ impl LiveSpaceInfo {
             anchor_hash: [0u8; 32],
             sovereignty: SovereigntyState::Dependent,
             canonical: name.clone(),
-            handle: name.clone(),
+            keyname: name.clone(),
             alias: None,
             num_id: Some(NumId::from_spk::<Sha256>(script_pubkey.clone())),
             script_pubkey,
@@ -244,7 +246,7 @@ impl LiveSpaceInfo {
 
         let cert = self
             .local
-            .issue_temp_cert(&zone.handle, tip, sig_array)
+            .issue_temp_cert(&zone.keyname, tip, sig_array)
             .await?;
         Ok(cert)
     }
@@ -874,6 +876,16 @@ impl Operator {
             return Ok(Some("no staged changes to commit".to_string()));
         }
 
+        // Re-proving redoes proofs over the existing roots and nothing else.
+        // No new commitment is built on a chain whose proofs are not all
+        // current, whichever commitment the stale one belongs to.
+        if storage.count_stale_receipts().await? > 0 {
+            return Ok(Some(
+                "the commitment chain must be re-proved for the new circuit before a new commit"
+                    .to_string(),
+            ));
+        }
+
         let Some(commitment) = last_commitment else {
             // No previous commits, can always commit
             return Ok(None);
@@ -1094,6 +1106,13 @@ impl Operator {
             return Err(anyhow!("commitment already has a pending broadcast"));
         }
 
+        // Nothing goes on-chain while any proof in the chain is stale.
+        if storage.count_stale_receipts().await? > 0 {
+            return Err(anyhow!(
+                "the commitment chain must be re-proved for the new circuit before broadcasting"
+            ));
+        }
+
         // For non-initial commitments, check that proving is done
         if commitment.prev_root.is_some() {
             let has_proof = commitment.step_receipt_id.is_some();
@@ -1245,6 +1264,7 @@ impl Operator {
                 message,
                 unpublished,
                 pending_proofs: 0,
+                stale_receipts: 0,
                 estimate: None,
             });
         };
@@ -1373,6 +1393,28 @@ impl Operator {
                 }
             };
 
+        // A broadcast commitment with proofs outstanding is usually one whose
+        // receipts went stale under a newer circuit. The on-chain steps keep
+        // their states — nothing on-chain changed — but the thing to do next
+        // is prove, and no certificate can be issued until that is done.
+        let stale_receipts = storage.count_stale_receipts().await?;
+        let (current_step, message, is_done) = if is_broadcast && !has_proof {
+            (
+                Some("proving".to_string()),
+                Some(if stale_receipts > 0 {
+                    format!(
+                        "{} proof(s) were made for an older circuit and must be re-proved",
+                        stale_receipts
+                    )
+                } else {
+                    "Proving required before certificates can be issued".to_string()
+                }),
+                false,
+            )
+        } else {
+            (current_step, message, is_done)
+        };
+
         // has_pending is true until fully done (published)
         // Publishing does not block the next commitment. broadcast/confirmed/
         // finalized are on-chain and strictly sequential — two commitments
@@ -1412,6 +1454,7 @@ impl Operator {
             message,
             unpublished,
             pending_proofs,
+            stale_receipts,
             estimate,
         })
     }
@@ -1555,7 +1598,7 @@ impl Operator {
         }
         let rpc = self.require_rpc()?;
         log::info!("build_message: calling build_chain_proof RPC");
-        let res = rpc.build_chain_proof(req, None).await?;
+        let res = rpc.build_chain_proof(req, None, None).await?;
         log::info!("build_message: chain proof received");
 
         let stree = SubTree::<Sha256Hasher>::from_slice(res.spaces_proof.as_slice())
@@ -1688,6 +1731,44 @@ impl Operator {
         Ok(certs)
     }
 
+    /// Send the space's root certificate to the relays again after its chain
+    /// was re-proved. Returns whether one was sent.
+    ///
+    /// Only the root certificate carries a proof, and it is always issued for
+    /// the current on-chain tip, so this is one message holding the latest
+    /// aggregate proof: no earlier commitment's proof is published, and no
+    /// handle certificate is resent (those are Merkle paths against the same
+    /// roots and did not change). Nothing is committed or broadcast on-chain.
+    ///
+    /// Does nothing unless a re-prove left the relays with a superseded
+    /// proof, and waits until the whole chain is proved again.
+    pub async fn republish_root(&self, space: &SLabel) -> anyhow::Result<bool> {
+        let local_space = self.get_local_space(space)?;
+        let storage = local_space.storage();
+        if !storage.root_republish().await? {
+            return Ok(false);
+        }
+        if local_space.get_next_proving_request().await?.is_some() {
+            return Ok(false);
+        }
+        self.require_fabric()?;
+
+        let live = self.get_live_space(space.clone()).await?;
+        let cert = live
+            .issue_cert(self.require_rpc()?, &self.wallet, &SName::from_space(space))
+            .await?;
+        let outcome = self.submit_certs(vec![cert]).await?;
+        if !outcome.sent {
+            return Err(anyhow!(
+                "root certificate is {} bytes, over the relay limit",
+                outcome.message_bytes
+            ));
+        }
+        storage.set_root_republish(false).await?;
+        log::info!("[{}] republished the root certificate with the new proof", space);
+        Ok(true)
+    }
+
     /// Publish certificates for unpublished handles, up to `limit` at a time.
     /// If `only` is non-empty, only publish those specific handle names.
     /// Returns (published_count, remaining_count).
@@ -1779,6 +1860,9 @@ impl Operator {
             );
             return Ok((0, total));
         }
+        // Every message leads with the root certificate, so this one already
+        // delivered the current proof.
+        storage.set_root_republish(false).await?;
 
         // Determine temp vs final per handle based on confirmed idx
         let mut temp_names = Vec::new();

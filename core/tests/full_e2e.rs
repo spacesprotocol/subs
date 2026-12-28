@@ -118,7 +118,7 @@ fn test_sname(s: &str) -> SName {
 fn assert_temp_cert(cert: &libveritas::cert::Certificate, expect_exclusion: bool) {
     assert!(cert.is_temporary(), "expected temporary certificate");
     let has_exclusion = match &cert.witness {
-        Witness::Leaf { handles, signature: Some(_), .. } => !handles.0.is_empty(),
+        Witness::Leaf { keynames, signature: Some(_), .. } => !keynames.0.is_empty(),
         _ => false,
     };
     assert_eq!(has_exclusion, expect_exclusion, "exclusion proof mismatch");
