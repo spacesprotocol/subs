@@ -47,10 +47,10 @@ pub struct SpaceTemplate {
 }
 
 #[derive(Template)]
-#[template(path = "handle.html")]
-pub struct HandleTemplate {
+#[template(path = "keyname.html")]
+pub struct KeynameTemplate {
     pub space: String,
-    pub handle: String,
+    pub keyname: String,
 }
 
 /// GET / - Dashboard
@@ -142,10 +142,10 @@ pub async fn space_page(
     Html(template.render().unwrap_or_else(|e| format!("Template error: {}", e)))
 }
 
-/// GET /ui/spaces/{space}/handles/{handle} - Handle detail page
-pub async fn handle_page(
-    Path((space, handle)): Path<(String, String)>,
+/// GET /ui/spaces/{space}/handles/{handle} - Keyname detail page
+pub async fn keyname_page(
+    Path((space, keyname)): Path<(String, String)>,
 ) -> Html<String> {
-    let template = HandleTemplate { space, handle };
+    let template = KeynameTemplate { space, keyname };
     Html(template.render().unwrap_or_else(|e| format!("Template error: {}", e)))
 }

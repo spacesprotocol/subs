@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use crate::core::{
     CompressInput, HealthWarning, LocalSpace, ProvingRequest, SkippedEntry, SpaceStatus,
 };
-use crate::HandleRequest;
+use crate::KeynameRequest;
 use anyhow::anyhow;
 use bitcoin::hashes::{sha256, Hash as BitcoinHash};
 use bitcoin::{FeeRate, ScriptBuf, Txid};
@@ -93,9 +93,9 @@ pub struct VerificationBundle {
     pub anchors: Vec<RootAnchor>,
 }
 
-/// Handle information for API responses
+/// Keyname information for API responses
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct HandleInfo {
+pub struct KeynameInfo {
     pub name: String,
     pub script_pubkey: String,
     pub status: String,
@@ -108,10 +108,11 @@ pub struct HandleInfo {
     pub dev_private_key: Option<String>,
 }
 
-/// Paginated list of handles
+/// Paginated list of keynames
 #[derive(Debug, Clone, serde::Serialize)]
-pub struct HandlesListResult {
-    pub handles: Vec<HandleInfo>,
+pub struct KeynamesListResult {
+    #[serde(rename = "handles")]
+    pub keynames: Vec<KeynameInfo>,
     pub total: usize,
     pub page: usize,
     pub per_page: usize,
@@ -133,7 +134,7 @@ pub enum StepState {
 pub struct PipelineStatus {
     /// Whether there's a pending commitment being processed
     pub has_pending: bool,
-    /// Number of staged handles ready to commit
+    /// Number of staged keynames ready to commit
     pub staged_count: usize,
     /// Commitment index (0 = initial)
     pub commitment_idx: Option<usize>,
@@ -147,7 +148,7 @@ pub struct PipelineStatus {
     pub current_step: Option<String>,
     /// Additional status message
     pub message: Option<String>,
-    /// Number of handles that need certificate publishing
+    /// Number of keynames that need certificate publishing
     pub unpublished: usize,
     /// Number of pending proofs across all commitments
     pub pending_proofs: usize,
@@ -192,7 +193,7 @@ impl LiveSpaceInfo {
         // then walk the tree, so when a cert is slow this says which half —
         // the membership check or the inclusion proof — is responsible.
         let lookup_started = std::time::Instant::now();
-        let is_final = self.local.lookup_handle_in_tree(&sub, tip).await?.is_some();
+        let is_final = self.local.lookup_keyname_in_tree(&sub, tip).await?.is_some();
         let lookup_ms = lookup_started.elapsed().as_millis();
 
         if is_final {
@@ -208,8 +209,8 @@ impl LiveSpaceInfo {
         }
 
         // temp cert
-        let Some(script_pubkey) = self.local.get_handle_spk(&sub).await? else {
-            return Err(anyhow!("handle {} neither committed nor staged", name));
+        let Some(script_pubkey) = self.local.get_keyname_spk(&sub).await? else {
+            return Err(anyhow!("keyname {} neither committed nor staged", name));
         };
         let zone = Zone {
             // Both anchor fields are zeroed by `signing_bytes()` before the
@@ -276,7 +277,7 @@ pub struct Operator {
     ///
     /// Sizing is driven by the serialized message rather than a model of its
     /// parts. A message is one root certificate carrying a ~250 KB recursive
-    /// receipt plus ~1 KB handle certificates, wrapped in framing and a chain
+    /// receipt plus ~1 KB keyname certificates, wrapped in framing and a chain
     /// proof — so any per-certificate average describes none of it, and a
     /// model built from parts drifts from what the relay actually measures.
     /// Scaling from the whole is correct whichever component grows.
@@ -391,10 +392,10 @@ impl Operator {
             .ok_or_else(|| anyhow!("Fabric client required for this operation"))
     }
 
-    /// Export a verifiable message for a handle: the binary message (.spacemsg)
+    /// Export a verifiable message for a keyname: the binary message (.spacemsg)
     /// and the root anchors needed to verify it.
     /// Uses a fresh Fabric instance to avoid cached data missing proof receipts.
-    pub async fn export_message(&self, handle: &str) -> anyhow::Result<VerificationBundle> {
+    pub async fn export_message(&self, keyname: &str) -> anyhow::Result<VerificationBundle> {
         self.require_fabric()?;
         let rpc = self.require_rpc()?;
 
@@ -412,7 +413,7 @@ impl Operator {
         fabric.trust_from_set(sets.latest()
             .ok_or_else(|| anyhow!("no anchor sets available"))?)?;
 
-        let raw = fabric.export(handle).await
+        let raw = fabric.export(keyname).await
             .map_err(|e| anyhow!("failed to export certificate chain: {}", e))?;
         let spacecert = CertificateChain::from_slice(&raw)
             .map_err(|e| anyhow!("invalid certificate chain: {}", e))?;
@@ -435,8 +436,8 @@ impl Operator {
         })
     }
 
-    /// Resolve a handle via the certrelay network and return its verified zone.
-    pub async fn resolve(&self, handles: &[&str]) -> anyhow::Result<Vec<ResolvedZone>> {
+    /// Resolve a keyname via the certrelay network and return its verified zone.
+    pub async fn resolve(&self, keynames: &[&str]) -> anyhow::Result<Vec<ResolvedZone>> {
         let fabric = self.require_fabric()?;
 
         // Refresh anchors before querying so we have the latest chain state
@@ -444,7 +445,7 @@ impl Operator {
         let sets = AnchorSets::from_anchors(anchors);
         _ = fabric.trust_from_set(sets.latest().unwrap())?;
 
-        let zones = fabric.resolve_all(handles).await
+        let zones = fabric.resolve_all(keynames).await
             .map_err(|e| anyhow!("resolve error: {}", e))?;
 
         let results = zones.into_iter().map(|zone| {
@@ -617,28 +618,28 @@ impl Operator {
         Ok(status)
     }
 
-    /// List handles for a space with pagination, optional search and filter.
-    pub async fn list_handles(
+    /// List keynames for a space with pagination, optional search and filter.
+    pub async fn list_keynames(
         &self,
         space: &SLabel,
         page: usize,
         per_page: usize,
         search: Option<String>,
         filter: Option<String>,
-    ) -> anyhow::Result<HandlesListResult> {
+    ) -> anyhow::Result<KeynamesListResult> {
         let local_space = self.get_local_space(space)?;
         let storage = local_space.storage();
 
-        let total = storage.handle_count_filtered(search.clone(), filter.clone()).await?;
+        let total = storage.keyname_count_filtered(search.clone(), filter.clone()).await?;
         let offset = (page.saturating_sub(1)) * per_page;
-        let handles = storage.list_handles_filtered(offset, per_page, search, filter).await?;
+        let keynames = storage.list_keynames_filtered(offset, per_page, search, filter).await?;
 
         let total_pages = (total + per_page - 1) / per_page.max(1);
 
-        Ok(HandlesListResult {
-            handles: handles
+        Ok(KeynamesListResult {
+            keynames: keynames
                 .into_iter()
-                .map(|h| HandleInfo {
+                .map(|h| KeynameInfo {
                     name: h.name,
                     script_pubkey: hex::encode(&h.script_pubkey),
                     status: if h.commitment_root.is_some() {
@@ -660,21 +661,21 @@ impl Operator {
         })
     }
 
-    /// Get handles by commitment root.
-    pub async fn get_handles_by_commitment(
+    /// Get keynames by commitment root.
+    pub async fn get_keynames_by_commitment(
         &self,
         space: &SLabel,
         root: &str,
-    ) -> anyhow::Result<Vec<HandleInfo>> {
+    ) -> anyhow::Result<Vec<KeynameInfo>> {
         let local_space = self.get_local_space(space)?;
-        let handles = local_space
+        let keynames = local_space
             .storage()
-            .list_handles_by_commitment(root)
+            .list_keynames_by_commitment(root)
             .await?;
 
-        Ok(handles
+        Ok(keynames
             .into_iter()
-            .map(|h| HandleInfo {
+            .map(|h| KeynameInfo {
                 name: h.name,
                 script_pubkey: hex::encode(&h.script_pubkey),
                 status: "committed".to_string(),
@@ -687,15 +688,15 @@ impl Operator {
             .collect())
     }
 
-    /// Get a single handle by name within a space.
-    pub async fn get_handle_info(
+    /// Get a single keyname by name within a space.
+    pub async fn get_keyname_info(
         &self,
         space: &SLabel,
         name: &str,
-    ) -> anyhow::Result<Option<HandleInfo>> {
+    ) -> anyhow::Result<Option<KeynameInfo>> {
         let local_space = self.get_local_space(space)?;
-        let handle = local_space.storage().get_handle(name).await?;
-        Ok(handle.map(|h| HandleInfo {
+        let keyname = local_space.storage().get_keyname(name).await?;
+        Ok(keyname.map(|h| KeynameInfo {
             name: h.name,
             script_pubkey: hex::encode(&h.script_pubkey),
             status: if h.commitment_root.is_some() {
@@ -784,18 +785,18 @@ impl Operator {
         Ok(crate::core::StatusResult { spaces: statuses })
     }
 
-    /// Stage a handle request.
+    /// Stage a keyname request.
     ///
-    /// The handle will be added to the staging area for the space.
-    /// Returns None if successful, or SkippedEntry if the handle was skipped.
+    /// The keyname will be added to the staging area for the space.
+    /// Returns None if successful, or SkippedEntry if the keyname was skipped.
     pub async fn stage_request(
         &self,
-        request: HandleRequest,
+        request: KeynameRequest,
     ) -> anyhow::Result<Option<SkippedEntry>> {
         let space = request
-            .handle
+            .keyname
             .space()
-            .ok_or_else(|| anyhow!("handle must have a space"))?;
+            .ok_or_else(|| anyhow!("keyname must have a space"))?;
 
         // Ensure space is loaded
         self.load_or_create_space(&space).await?;
@@ -804,12 +805,12 @@ impl Operator {
         local_space.add_request(&request).await
     }
 
-    /// Add multiple handle requests to staging.
+    /// Add multiple keyname requests to staging.
     ///
     /// Groups requests by space and stages them. Returns results per space.
     pub async fn add_requests(
         &self,
-        requests: Vec<HandleRequest>,
+        requests: Vec<KeynameRequest>,
     ) -> anyhow::Result<crate::core::AddResult> {
         use crate::core::{AddResult, SpaceAddResult};
 
@@ -818,12 +819,12 @@ impl Operator {
         }
 
         // Group requests by space
-        let mut by_space: HashMap<SLabel, Vec<HandleRequest>> = HashMap::new();
+        let mut by_space: HashMap<SLabel, Vec<KeynameRequest>> = HashMap::new();
         for req in requests {
             let space = req
-                .handle
+                .keyname
                 .space()
-                .ok_or_else(|| anyhow!("handle must have a space"))?;
+                .ok_or_else(|| anyhow!("keyname must have a space"))?;
             by_space.entry(space).or_default().push(req);
         }
 
@@ -843,7 +844,7 @@ impl Operator {
             for req in space_requests {
                 match local_space.add_request(&req).await? {
                     Some(s) => skipped.push(s),
-                    None => added.push(req.handle),
+                    None => added.push(req.keyname),
                 }
             }
 
@@ -976,7 +977,7 @@ impl Operator {
         local_space.rollback_local().await
     }
 
-    /// Park or unpark staged handles by name list or by search/filter.
+    /// Park or unpark staged keynames by name list or by search/filter.
     pub async fn set_parked(
         &self,
         space: &SLabel,
@@ -997,7 +998,7 @@ impl Operator {
         filter: Option<String>,
     ) -> anyhow::Result<usize> {
         let local_space = self.get_local_space(space)?;
-        local_space.storage().remove_staged_handles(names, search, filter).await
+        local_space.storage().remove_staged_keynames(names, search, filter).await
     }
 
     /// Get the next proving request for a space.
@@ -1240,11 +1241,11 @@ impl Operator {
             let unpublished = storage.count_unpublished(None).await?;
             let message = if staged_count > 0 {
                 Some(format!(
-                    "{} handle(s) staged. Ready to commit.",
+                    "{} keyname(s) staged. Ready to commit.",
                     staged_count
                 ))
             } else {
-                Some("Stage handles to start a new commitment.".to_string())
+                Some("Stage keynames to start a new commitment.".to_string())
             };
             return Ok(PipelineStatus {
                 has_pending: false,
@@ -1425,7 +1426,7 @@ impl Operator {
         let has_pending = !is_done && current_step.as_deref() != Some("published");
 
         // Reset stale temp certs when the on-chain tip has changed,
-        // so handles published against an old tip get republished
+        // so keynames published against an old tip get republished
         if let Some(_) = confirmed_idx {
             storage.reset_stale_temp_certs(Some(&commitment.root)).await?;
         }
@@ -1555,7 +1556,7 @@ impl Operator {
     /// How many certificates to put in the next batch for this space.
     ///
     /// Scaled from the last message's measured size, so it converges in one
-    /// cycle whichever component grew — root certificate, handle certificates,
+    /// cycle whichever component grew — root certificate, keyname certificates,
     /// framing or chain proof. Falls back to a conservative assumption when
     /// nothing has been measured yet.
     ///
@@ -1615,20 +1616,20 @@ impl Operator {
         Ok(Message::try_from_certificates(chain_proof, certs)?)
     }
 
-    /// Issue a certificate for a single handle or space.
+    /// Issue a certificate for a single keyname or space.
     ///
-    /// Returns `(root_cert, Option<handle_cert>)`:
+    /// Returns `(root_cert, Option<keyname_cert>)`:
     /// - For `@space`: returns `(root_cert, None)`
-    /// - For `alice@space`: returns `(root_cert, Some(handle_cert))`
+    /// - For `alice@space`: returns `(root_cert, Some(keyname_cert))`
     pub async fn issue_cert(
         &self,
-        handle: &SName,
+        keyname: &SName,
     ) -> anyhow::Result<(Certificate, Option<Certificate>)> {
-        let certs = self.issue_certs(vec![handle.clone()]).await?;
+        let certs = self.issue_certs(vec![keyname.clone()]).await?;
         let mut iter = certs.into_iter();
         let root_cert = iter.next().ok_or_else(|| anyhow!("missing root cert"))?;
-        let handle_cert = iter.next();
-        Ok((root_cert, handle_cert))
+        let keyname_cert = iter.next();
+        Ok((root_cert, keyname_cert))
     }
 
     pub async fn get_live_space(&self, space: SLabel) -> anyhow::Result<LiveSpaceInfo> {
@@ -1656,28 +1657,28 @@ impl Operator {
         })
     }
 
-    pub async fn issue_certs(&self, handles: Vec<SName>) -> anyhow::Result<Vec<Certificate>> {
+    pub async fn issue_certs(&self, keynames: Vec<SName>) -> anyhow::Result<Vec<Certificate>> {
         let mut certs = Vec::new();
-        struct SpaceHandles {
+        struct SpaceKeynames {
             info: LiveSpaceInfo,
-            handles: Vec<SName>,
+            keynames: Vec<SName>,
         }
 
         let mut by_space = HashMap::new();
-        for handle in handles {
-            if !handle.is_single_label() && handle.label_count() != 2 {
-                return Err(anyhow!("cannot issue cert for handle: {}", handle));
+        for keyname in keynames {
+            if !keyname.is_single_label() && keyname.label_count() != 2 {
+                return Err(anyhow!("cannot issue cert for keyname: {}", keyname));
             }
             by_space
-                .entry(handle.space().unwrap())
+                .entry(keyname.space().unwrap())
                 .or_insert(Vec::new())
-                .push(handle);
+                .push(keyname);
         }
         let rpc = self.require_rpc()?;
         let mut space_datas = Vec::new();
-        for (space, handles) in by_space {
+        for (space, keynames) in by_space {
             let info = self.get_live_space(space.clone()).await?;
-            space_datas.push(SpaceHandles { info, handles })
+            space_datas.push(SpaceKeynames { info, keynames })
         }
 
         for space_data in space_datas {
@@ -1695,23 +1696,23 @@ impl Operator {
             );
             certs.push(root_cert);
 
-            // Per-handle timing. Certificate issuance dominates publishing, and
-            // the cost per handle is what tells you whether a change actually
-            // helped — a batch total hides which handles were slow and folds in
+            // Per-keyname timing. Certificate issuance dominates publishing, and
+            // the cost per keyname is what tells you whether a change actually
+            // helped — a batch total hides which keynames were slow and folds in
             // fixed per-batch work.
             let batch_started = std::time::Instant::now();
             let mut slowest_ms = 0u128;
-            let count = space_data.handles.len();
+            let count = space_data.keynames.len();
 
-            for handle in space_data.handles {
+            for keyname in space_data.keynames {
                 let started = std::time::Instant::now();
                 let cert = space_data
                     .info
-                    .issue_cert(rpc, &self.wallet, &handle)
+                    .issue_cert(rpc, &self.wallet, &keyname)
                     .await?;
                 let ms = started.elapsed().as_millis();
                 slowest_ms = slowest_ms.max(ms);
-                log::debug!("[{}] cert for {} in {}ms", space_data.info.space, handle, ms);
+                log::debug!("[{}] cert for {} in {}ms", space_data.info.space, keyname, ms);
                 certs.push(cert);
             }
 
@@ -1737,7 +1738,7 @@ impl Operator {
     /// Only the root certificate carries a proof, and it is always issued for
     /// the current on-chain tip, so this is one message holding the latest
     /// aggregate proof: no earlier commitment's proof is published, and no
-    /// handle certificate is resent (those are Merkle paths against the same
+    /// keyname certificate is resent (those are Merkle paths against the same
     /// roots and did not change). Nothing is committed or broadcast on-chain.
     ///
     /// Does nothing unless a re-prove left the relays with a superseded
@@ -1786,8 +1787,8 @@ impl Operator {
         Ok(true)
     }
 
-    /// Publish certificates for unpublished handles, up to `limit` at a time.
-    /// If `only` is non-empty, only publish those specific handle names.
+    /// Publish certificates for unpublished keynames, up to `limit` at a time.
+    /// If `only` is non-empty, only publish those specific keynames.
     /// Returns (published_count, remaining_count).
     pub async fn publish_certs(&self, space: &SLabel, limit: usize, only: &[String]) -> anyhow::Result<(usize, usize)> {
         self.require_fabric()?;
@@ -1806,7 +1807,7 @@ impl Operator {
             None
         };
 
-        // Reset stale temp certs: handles that were temp-published against
+        // Reset stale temp certs: keynames that were temp-published against
         // an old chain state need to be republished with a fresh chain proof
         let reset = storage.reset_stale_temp_certs(tip_hex.as_deref()).await?;
         if reset > 0 {
@@ -1823,7 +1824,7 @@ impl Operator {
             }
             sized
         } else {
-            // An explicit handle list is the caller's choice; honour it and
+            // An explicit keyname list is the caller's choice; honour it and
             // let the size guard catch it if it is too large.
             limit
         };
@@ -1831,10 +1832,10 @@ impl Operator {
         // Only the batch is fetched. `total` comes from a COUNT so the caller
         // still learns how much is left without paying to materialise it.
         let batch: Vec<_> = storage
-            .select_handles(if only.is_empty() {
-                crate::storage::HandleSelector::Unpublished(confirmed_idx, Some(limit))
+            .select_keynames(if only.is_empty() {
+                crate::storage::KeynameSelector::Unpublished(confirmed_idx, Some(limit))
             } else {
-                crate::storage::HandleSelector::ByName(only.to_vec())
+                crate::storage::KeynameSelector::ByName(only.to_vec())
             })
             .await?
             .into_iter()
@@ -1850,14 +1851,14 @@ impl Operator {
             batch.len()
         };
 
-        let handle_names: Vec<SName> = batch
+        let names: Vec<SName> = batch
             .iter()
             .map(|h| format!("{}@{}", h.name, space.as_str_unprefixed().unwrap()).parse())
             .collect::<Result<_, _>>()
-            .map_err(|e| anyhow!("invalid handle name: {}", e))?;
+            .map_err(|e| anyhow!("invalid keyname: {}", e))?;
 
-        let count = handle_names.len();
-        let certs = self.issue_certs(handle_names).await?;
+        let count = names.len();
+        let certs = self.issue_certs(names).await?;
 
         let outcome = self.submit_certs(certs).await?;
         // Recorded whether or not it was sent: a refused batch is exactly the
@@ -1866,7 +1867,7 @@ impl Operator {
         self.record_message_size(space, &outcome);
 
         if !outcome.sent {
-            // Nothing is marked published, so these handles are picked up
+            // Nothing is marked published, so these keynames are picked up
             // again next cycle — by then sized from the measurement above.
             log::warn!(
                 "[{}] batch of {} produced a {} byte message and was not sent; \
@@ -1878,7 +1879,7 @@ impl Operator {
             return Ok((0, total));
         }
 
-        // Determine temp vs final per handle based on confirmed idx
+        // Determine temp vs final per keyname based on confirmed idx
         let mut temp_names = Vec::new();
         let mut final_names = Vec::new();
         for h in &batch {
@@ -1894,16 +1895,16 @@ impl Operator {
         }
 
         if !temp_names.is_empty() {
-            storage.mark_handles_published(&temp_names, "temp", tip_hex.as_deref()).await?;
+            storage.mark_keynames_published(&temp_names, "temp", tip_hex.as_deref()).await?;
         }
         if !final_names.is_empty() {
-            storage.mark_handles_published(&final_names, "final", None).await?;
-            // If no more committed handles need publishing, mark commitment as
+            storage.mark_keynames_published(&final_names, "final", None).await?;
+            // If no more committed keynames need publishing, mark commitment as
             // published. Only the first page is examined: the predicate is
-            // "does any committed handle remain", so one counter-example is
+            // "does any committed keyname remain", so one counter-example is
             // enough and scanning the whole backlog to learn it was waste.
             let remaining = storage
-                .select_handles(crate::storage::HandleSelector::Unpublished(
+                .select_keynames(crate::storage::KeynameSelector::Unpublished(
                     confirmed_idx,
                     Some(limit.max(1)),
                 ))

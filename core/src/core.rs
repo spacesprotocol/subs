@@ -27,7 +27,7 @@ pub use subs_types::{CompressInput, ProvingRequest};
 use tokio::task::spawn_blocking;
 
 use crate::storage::Storage;
-use crate::{Batch, BatchEntry, HandleRequest};
+use crate::{Batch, BatchEntry, KeynameRequest};
 
 /// Result of adding requests to staging
 #[derive(Debug, Clone, Serialize)]
@@ -47,7 +47,8 @@ pub struct SpaceAddResult {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SkippedEntry {
-    pub handle: SName,
+    #[serde(rename = "handle")]
+    pub keyname: SName,
     pub reason: SkipReason,
 }
 
@@ -95,7 +96,8 @@ pub struct SpaceCommitResult {
     pub space: SLabel,
     pub prev_root: Option<String>,
     pub root: String,
-    pub handles_committed: usize,
+    #[serde(rename = "handles_committed")]
+    pub keynames_committed: usize,
     pub is_initial: bool,
 }
 
@@ -154,10 +156,14 @@ pub struct HealthWarning {
 pub struct SpaceStatus {
     pub space: SLabel,
     pub commitments: usize,
-    pub total_handles: usize,
-    pub staged_handles: usize,
-    pub committed_handles: usize,
-    pub parked_handles: usize,
+    #[serde(rename = "total_handles")]
+    pub total_keynames: usize,
+    #[serde(rename = "staged_handles")]
+    pub staged_keynames: usize,
+    #[serde(rename = "committed_handles")]
+    pub committed_keynames: usize,
+    #[serde(rename = "parked_handles")]
+    pub parked_keynames: usize,
     pub pending_proofs: usize,
     /// Of `pending_proofs`, how many replace a proof made for an older
     /// circuit rather than one that was never made.
@@ -185,14 +191,14 @@ pub struct SpaceReceipt {
     pub commitment_root: Option<[u8; 32]>,
 }
 
-/// Local proof data for building a handle/leaf certificate
+/// Local proof data for building a keyname/leaf certificate
 ///
 /// The caller must fetch the key rotation proof via RPC
 /// and combine with this data to build the final Certificate.
-pub struct LocalHandleProof {
-    /// The subject handle
+pub struct LocalKeynameProof {
+    /// The subject keyname
     pub subject: SName,
-    /// The genesis script pubkey for this handle
+    /// The genesis script pubkey for this keyname
     pub script_pubkey: Vec<u8>,
     /// Merkle inclusion proof from SpaceDB
     pub inclusion_proof: SubTree<Sha256Hasher>,
@@ -298,7 +304,7 @@ impl LocalSpace {
         if stale > 0 {
             // The relays hold a root certificate carrying one of these proofs.
             // Once the chain is re-proved it has to be sent again; nothing
-            // else would, since no handle is waiting to be published.
+            // else would, since no keyname is waiting to be published.
             storage.set_root_republish(true).await?;
             log::warn!(
                 "[{}] {} receipt(s) were made for an older circuit and no longer verify; \
@@ -322,29 +328,29 @@ impl LocalSpace {
         self.db.clone()
     }
 
-    fn get_handle_proof_sync(
+    fn get_keyname_proof_sync(
         db: &Database<Sha256Hasher>,
-        handle: &SName,
+        keyname: &SName,
         tip: [u8;32]
-    ) -> anyhow::Result<LocalHandleProof> {
+    ) -> anyhow::Result<LocalKeynameProof> {
        let mut snap = get_snapshot_for_tip(db, tip)?;
-        let subspace = handle
+        let subspace = keyname
             .subspace()
-            .ok_or_else(|| anyhow!("handle must have subspace"))?;
+            .ok_or_else(|| anyhow!("keyname must have subspace"))?;
         let key = Sha256Hasher::hash(subspace.as_slabel().as_ref());
         let value = snap
             .get(&key)?
-            .ok_or_else(|| anyhow!("handle '{}' not found", handle))?;
-        let handle_out = KeynameOut::from_slice(&value)
-            .map_err(|e| anyhow!("invalid handle tree entry for '{}': {}", handle, e))?;
+            .ok_or_else(|| anyhow!("keyname '{}' not found", keyname))?;
+        let keyname_out = KeynameOut::from_slice(&value)
+            .map_err(|e| anyhow!("invalid keyname tree entry for '{}': {}", keyname, e))?;
 
         let inclusion_proof = snap
             .prove(&[key], ProofType::Standard)
             .map_err(|e| anyhow!("could not generate inclusion proof: {}", e))?;
 
-        Ok(LocalHandleProof {
-            subject: handle.clone(),
-            script_pubkey: handle_out.spk.into_bytes(),
+        Ok(LocalKeynameProof {
+            subject: keyname.clone(),
+            script_pubkey: keyname_out.spk.into_bytes(),
             inclusion_proof,
         })
     }
@@ -352,17 +358,17 @@ impl LocalSpace {
     /// Get status of this space
     pub async fn status(&self) -> anyhow::Result<SpaceStatus> {
         let staged = self.storage.staged_count().await?;
-        let committed = self.storage.committed_handle_count().await?;
+        let committed = self.storage.committed_keyname_count().await?;
         let parked = self.storage.parked_count().await?;
         let commitments = self.storage.list_commitments().await?;
         let pending_proofs = count_pending_proofs(&commitments);
         Ok(SpaceStatus {
             space: self.name.clone(),
             commitments: commitments.len(),
-            total_handles: staged + committed + parked,
-            staged_handles: staged,
-            committed_handles: committed,
-            parked_handles: parked,
+            total_keynames: staged + committed + parked,
+            staged_keynames: staged,
+            committed_keynames: committed,
+            parked_keynames: parked,
             pending_proofs,
             stale_receipts: self.storage.count_stale_receipts().await?,
             has_receipt: self.storage.get_tip_receipt_id().await?.is_some(),
@@ -371,22 +377,22 @@ impl LocalSpace {
         })
     }
 
-    /// Stage a single handle request
+    /// Stage a single keyname request
     pub async fn add_request(
         &self,
-        request: &HandleRequest,
+        request: &KeynameRequest,
     ) -> anyhow::Result<Option<SkippedEntry>> {
         let script_pubkey = hex::decode(&request.script_pubkey)
             .map_err(|e| anyhow!("Invalid script_pubkey hex: {}", e))?;
 
-        let sub_label = request.handle.subspace().expect("subspace").clone();
+        let sub_label = request.keyname.subspace().expect("subspace").clone();
         let sub_label_key = sub_label.as_slabel().as_ref().to_vec();
-        let handle_name = sub_label.to_string();
+        let name = sub_label.to_string();
 
         // Check if already committed in SpaceDB
         let db = self.db.clone();
         let spk_clone = script_pubkey.clone();
-        let handle_clone = request.handle.clone();
+        let keyname_clone = request.keyname.clone();
         let db_result: Option<SkippedEntry> = spawn_blocking(move || {
             let db = db.lock().unwrap();
             let mut reader = db.begin_read()?;
@@ -400,7 +406,7 @@ impl LocalSpace {
                     SkipReason::AlreadyCommitted
                 };
                 return Ok(Some(SkippedEntry {
-                    handle: handle_clone,
+                    keyname: keyname_clone,
                     reason,
                 }));
             }
@@ -413,38 +419,38 @@ impl LocalSpace {
         }
 
         // Check if already staged
-        if let Some(existing) = self.storage.is_staged(&handle_name).await? {
+        if let Some(existing) = self.storage.is_staged(&name).await? {
             let reason = if existing != script_pubkey {
                 SkipReason::AlreadyStagedDifferentSpk
             } else {
                 SkipReason::AlreadyStaged
             };
             return Ok(Some(SkippedEntry {
-                handle: request.handle.clone(),
+                keyname: request.keyname.clone(),
                 reason,
             }));
         }
 
         self.storage
-            .add_handle(&handle_name, &script_pubkey, request.dev_private_key.as_deref())
+            .add_keyname(&name, &script_pubkey, request.dev_private_key.as_deref())
             .await?;
         Ok(None)
     }
 
     /// Prepare ZK input for this space
     pub async fn prepare_zk_input(&self) -> anyhow::Result<(Option<Vec<u8>>, Batch)> {
-        let staged_handles = self.storage.list_staged_handles().await?;
-        if staged_handles.is_empty() {
+        let staged_keynames = self.storage.list_staged_keynames().await?;
+        if staged_keynames.is_empty() {
             return Err(anyhow!("No uncommitted changes found"));
         }
 
         let mut batch = Batch::new(self.name.clone());
-        for handle in staged_handles {
-            let sub_label = Subname::from_str(&handle.name)
-                .map_err(|e| anyhow!("invalid handle name '{}': {}", handle.name, e))?;
+        for keyname in staged_keynames {
+            let sub_label = Subname::from_str(&keyname.name)
+                .map_err(|e| anyhow!("invalid keyname '{}': {}", keyname.name, e))?;
             batch.entries.push(BatchEntry {
                 sub_label,
-                script_pubkey: handle.script_pubkey.into(),
+                script_pubkey: keyname.script_pubkey.into(),
             });
         }
 
@@ -486,7 +492,7 @@ impl LocalSpace {
         Ok((Some(exclusion_proof), batch))
     }
 
-    /// Commit staged handles for this space
+    /// Commit staged keynames for this space
     pub async fn commit(&self, dry_run: bool) -> anyhow::Result<SpaceCommitResult> {
         if self.storage.staged_count().await? == 0 {
             return Err(anyhow!("No changes to commit for space {}", self.name));
@@ -494,7 +500,7 @@ impl LocalSpace {
 
         let (exclusion_proof_opt, batch) = self.prepare_zk_input().await?;
         let zk_batch = batch.to_zk_input();
-        let handles_committed = batch.entries.len();
+        let keynames_committed = batch.entries.len();
         let name = self.name.clone();
 
         match exclusion_proof_opt {
@@ -512,7 +518,7 @@ impl LocalSpace {
                         space: name,
                         prev_root: Some(hex::encode(&c.initial_root)),
                         root: hex::encode(&c.final_root),
-                        handles_committed,
+                        keynames_committed,
                         is_initial: false,
                     });
                 }
@@ -535,13 +541,13 @@ impl LocalSpace {
                     let db = db.lock().unwrap();
                     let mut tx = db.begin_write()?;
                     for e in entries {
-                        let handle_out = KeynameOut {
+                        let keyname_out = KeynameOut {
                             name: e.sub_label.as_slabel().clone(),
                             spk: e.script_pubkey.clone(),
                         };
                         tx = tx.insert(
                             Sha256Hasher::hash(e.sub_label.as_slabel().as_ref()),
-                            handle_out.to_vec(),
+                            keyname_out.to_vec(),
                         )?;
                     }
                     tx.commit()?;
@@ -549,13 +555,13 @@ impl LocalSpace {
                 })
                 .await??;
 
-                self.storage.commit_staged_handles(&root_hex, idx).await?;
+                self.storage.commit_staged_keynames(&root_hex, idx).await?;
 
                 Ok(SpaceCommitResult {
                     space: name,
                     prev_root: Some(prev_hex),
                     root: root_hex,
-                    handles_committed,
+                    keynames_committed,
                     is_initial: false,
                 })
             }
@@ -566,7 +572,7 @@ impl LocalSpace {
                         space: name,
                         prev_root: None,
                         root: String::new(),
-                        handles_committed,
+                        keynames_committed,
                         is_initial: true,
                     });
                 }
@@ -577,13 +583,13 @@ impl LocalSpace {
                     let db = db.lock().unwrap();
                     let mut tx = db.begin_write()?;
                     for e in &entries {
-                        let handle_out = KeynameOut {
+                        let keyname_out = KeynameOut {
                             name: e.sub_label.as_slabel().clone(),
                             spk: e.script_pubkey.clone(),
                         };
                         tx = tx.insert(
                             Sha256Hasher::hash(e.sub_label.as_slabel().as_ref()),
-                            handle_out.to_vec(),
+                            keyname_out.to_vec(),
                         )?;
                     }
                     tx.commit()?;
@@ -595,13 +601,13 @@ impl LocalSpace {
                 let (_, idx) = self.storage
                     .add_commitment(None, &end_root, &zk_batch, None)
                     .await?;
-                self.storage.commit_staged_handles(&end_root, idx).await?;
+                self.storage.commit_staged_keynames(&end_root, idx).await?;
 
                 Ok(SpaceCommitResult {
                     space: name,
                     prev_root: None,
                     root: end_root,
-                    handles_committed,
+                    keynames_committed,
                     is_initial: true,
                 })
             }
@@ -658,8 +664,8 @@ impl LocalSpace {
         Ok(())
     }
 
-    /// Look up a handle in SpaceDB
-    pub async fn lookup_handle_in_tree(&self, sub_label: &Subname, tip: Option<[u8;32]>) -> anyhow::Result<Option<Vec<u8>>> {
+    /// Look up a keyname in SpaceDB
+    pub async fn lookup_keyname_in_tree(&self, sub_label: &Subname, tip: Option<[u8;32]>) -> anyhow::Result<Option<Vec<u8>>> {
         let tip = match tip {
             None => return Ok(None),
             Some(t) => t,
@@ -686,15 +692,15 @@ impl LocalSpace {
         .await?
     }
 
-    /// Get staged script pubkey for a handle
+    /// Get staged script pubkey for a keyname
     pub async fn get_staged(&self, sub_label: &Subname) -> anyhow::Result<Option<Vec<u8>>> {
-        let handle_name = sub_label.to_string();
-        self.storage.is_staged(&handle_name).await
+        let name = sub_label.to_string();
+        self.storage.is_staged(&name).await
     }
 
-    pub async fn get_handle_spk(&self, sub_label: &Subname) -> anyhow::Result<Option<ScriptBuf>> {
-        let handle_name = sub_label.to_string();
-        self.storage.get_handle_spk(&handle_name).await
+    pub async fn get_keyname_spk(&self, sub_label: &Subname) -> anyhow::Result<Option<ScriptBuf>> {
+        let name = sub_label.to_string();
+        self.storage.get_keyname_spk(&name).await
     }
 
     /// Load a receipt and extract commitment info
@@ -800,13 +806,13 @@ impl LocalSpace {
         })
     }
 
-    /// Get local proof data for building a handle/leaf certificate
-    pub async fn get_handle_proof(&self, handle: &SName, tip: [u8;32]) -> anyhow::Result<LocalHandleProof> {
+    /// Get local proof data for building a keyname/leaf certificate
+    pub async fn get_keyname_proof(&self, keyname: &SName, tip: [u8;32]) -> anyhow::Result<LocalKeynameProof> {
         let db = self.db.clone();
-        let handle = handle.clone();
+        let keyname = keyname.clone();
         spawn_blocking(move || {
             let db = db.lock().unwrap();
-            Self::get_handle_proof_sync(&db, &handle, tip)
+            Self::get_keyname_proof_sync(&db, &keyname, tip)
         })
         .await?
     }
@@ -825,7 +831,7 @@ impl LocalSpace {
                 },
             ));
         }
-        let proof = self.get_handle_proof(subject, tip).await?;
+        let proof = self.get_keyname_proof(subject, tip).await?;
         Ok(Certificate::new(
             subject.clone(),
             Witness::Leaf {
@@ -836,26 +842,26 @@ impl LocalSpace {
         ))
     }
 
-    /// Issue a temporary certificate for a staged (uncommitted) handle.
+    /// Issue a temporary certificate for a staged (uncommitted) keyname.
     ///
-    /// Temporary certificates are used for handles that haven't been committed yet.
+    /// Temporary certificates are used for keynames that haven't been committed yet.
     /// They include an optional exclusion proof (if prior commits exist) and signature.
     pub async fn issue_temp_cert(
         &self,
-        handle: &SName,
+        keyname: &SName,
         tip: Option<[u8; 32]>,
         signature: [u8; 64],
     ) -> anyhow::Result<Certificate> {
-        let subspace = handle
+        let subspace = keyname
             .subspace()
-            .ok_or_else(|| anyhow!("handle must have subspace"))?;
-        let handle_name = subspace.to_string();
+            .ok_or_else(|| anyhow!("keyname must have subspace"))?;
+        let name = subspace.to_string();
 
         let script_pubkey = self
             .storage
-            .get_handle_spk(&handle_name)
+            .get_keyname_spk(&name)
             .await?
-            .ok_or_else(|| anyhow!("handle '{}' is not staged", handle))?;
+            .ok_or_else(|| anyhow!("keyname '{}' is not staged", keyname))?;
 
         let exclusion = if let Some(tip) = tip {
             let db = self.db.clone();
@@ -875,7 +881,7 @@ impl LocalSpace {
         };
 
         Ok(Certificate::new(
-            handle.clone(),
+            keyname.clone(),
             Witness::Leaf {
                 genesis_spk: script_pubkey,
                 keynames: exclusion,
@@ -1188,9 +1194,9 @@ mod tests {
         ScriptBuf::from_bytes(vec![0x01; 25])
     }
 
-    fn make_request(handle: &str, spk: &[u8]) -> HandleRequest {
-        HandleRequest {
-            handle: SName::try_from(handle).unwrap(),
+    fn make_request(keyname: &str, spk: &[u8]) -> KeynameRequest {
+        KeynameRequest {
+            keyname: SName::try_from(keyname).unwrap(),
             script_pubkey: hex::encode(spk),
             dev_private_key: None,
         }
@@ -1215,11 +1221,11 @@ mod tests {
         let subspace_hash = Sha256Hasher::hash(label.as_slabel().as_ref());
         assert_eq!(&zk_input[0..32], &subspace_hash);
 
-        let handle_out = KeynameOut {
+        let keyname_out = KeynameOut {
             name: label.as_slabel().clone(),
             spk: spk.clone(),
         };
-        let value_hash = Sha256Hasher::hash(&handle_out.to_vec());
+        let value_hash = Sha256Hasher::hash(&keyname_out.to_vec());
         assert_eq!(&zk_input[32..64], &value_hash);
 
         // 32 (subspace) + 32 (value) per entry
@@ -1247,56 +1253,56 @@ mod tests {
         let expected_hash = Sha256Hasher::hash(label.as_slabel().as_ref());
         assert_eq!(entries[0].handle, expected_hash);
 
-        let handle_out = KeynameOut {
+        let keyname_out = KeynameOut {
             name: label.as_slabel().clone(),
             spk: spk.clone(),
         };
-        let expected_value_hash = Sha256Hasher::hash(&handle_out.to_vec());
+        let expected_value_hash = Sha256Hasher::hash(&keyname_out.to_vec());
         assert_eq!(entries[0].value_hash, expected_value_hash);
     }
 
     #[tokio::test]
-    async fn test_storage_handles_operations() {
+    async fn test_storage_keynames_operations() {
         let storage = Storage::in_memory().await.unwrap();
         let space = test_space();
         storage.set_space(&space).await.unwrap();
 
-        // Initially no staged handles
+        // Initially no staged keynames
         assert_eq!(storage.staged_count().await.unwrap(), 0);
 
-        // Add a handle (staged by default - commitment_root is NULL)
-        let handle_name = "alice@testspace";
+        // Add a keyname (staged by default - commitment_root is NULL)
+        let name = "alice@testspace";
         let spk = test_script_pubkey();
         storage
-            .add_handle(handle_name, spk.as_bytes(), None)
+            .add_keyname(name, spk.as_bytes(), None)
             .await
             .unwrap();
 
         assert_eq!(storage.staged_count().await.unwrap(), 1);
 
-        // List staged handles
-        let staged = storage.list_staged_handles().await.unwrap();
+        // List staged keynames
+        let staged = storage.list_staged_keynames().await.unwrap();
         assert_eq!(staged.len(), 1);
-        assert_eq!(staged[0].name, handle_name);
+        assert_eq!(staged[0].name, name);
         assert_eq!(staged[0].script_pubkey, spk.as_bytes());
         assert!(staged[0].commitment_root.is_none());
 
         // Check is_staged
-        let is_staged = storage.is_staged(handle_name).await.unwrap();
+        let is_staged = storage.is_staged(name).await.unwrap();
         assert!(is_staged.is_some());
         assert_eq!(is_staged.unwrap(), spk.as_bytes());
 
-        // Commit staged handles
-        let committed_count = storage.commit_staged_handles("abc123", 0).await.unwrap();
+        // Commit staged keynames
+        let committed_count = storage.commit_staged_keynames("abc123", 0).await.unwrap();
         assert_eq!(committed_count, 1);
         assert_eq!(storage.staged_count().await.unwrap(), 0);
 
-        // Handle should no longer be staged
-        assert!(storage.is_staged(handle_name).await.unwrap().is_none());
+        // Keyname should no longer be staged
+        assert!(storage.is_staged(name).await.unwrap().is_none());
 
         // But should still exist with commitment_root set
-        let handle = storage.get_handle(handle_name).await.unwrap().unwrap();
-        assert_eq!(handle.commitment_root, Some("abc123".to_string()));
+        let keyname = storage.get_keyname(name).await.unwrap().unwrap();
+        assert_eq!(keyname.commitment_root, Some("abc123".to_string()));
     }
 
     #[tokio::test]
@@ -1350,15 +1356,15 @@ mod tests {
 
         let commit_result = local_space.commit(false).await.unwrap();
         assert!(commit_result.is_initial);
-        assert_eq!(commit_result.handles_committed, 1);
+        assert_eq!(commit_result.keynames_committed, 1);
 
         // Verify in SpaceDB
         let label = test_label("alice");
         let tip = local_space.get_tree_root().await.unwrap();
-        let stored = local_space.lookup_handle_in_tree(&label, Some(tip)).await.unwrap();
+        let stored = local_space.lookup_keyname_in_tree(&label, Some(tip)).await.unwrap();
         assert!(stored.is_some());
-        let handle_out = KeynameOut::from_slice(&stored.unwrap()).unwrap();
-        assert_eq!(handle_out.spk.as_bytes(), &[0x01; 25]);
+        let keyname_out = KeynameOut::from_slice(&stored.unwrap()).unwrap();
+        assert_eq!(keyname_out.spk.as_bytes(), &[0x01; 25]);
     }
 
     #[tokio::test]
@@ -1381,12 +1387,12 @@ mod tests {
 
         // Both should exist
         assert!(local_space
-            .lookup_handle_in_tree(&test_label("alice"), Some(local_space.get_tree_root().await.unwrap()))
+            .lookup_keyname_in_tree(&test_label("alice"), Some(local_space.get_tree_root().await.unwrap()))
             .await
             .unwrap()
             .is_some());
         assert!(local_space
-            .lookup_handle_in_tree(&test_label("bob"), Some(local_space.get_tree_root().await.unwrap()))
+            .lookup_keyname_in_tree(&test_label("bob"), Some(local_space.get_tree_root().await.unwrap()))
             .await
             .unwrap()
             .is_some());
@@ -1433,7 +1439,7 @@ mod tests {
         local_space.add_request(&req1).await.unwrap();
         local_space.commit(false).await.unwrap();
 
-        // Adding same handle with different spk should be skipped with reason
+        // Adding same keyname with different spk should be skipped with reason
         let req2 = make_request("alice@example", &[0x02; 25]);
         let skipped = local_space.add_request(&req2).await.unwrap();
         assert!(skipped.is_some());
@@ -1534,24 +1540,24 @@ mod tests {
         let tip1 = Some(local_space1.get_tree_root().await.unwrap());
         let tip2 = Some(local_space2.get_tree_root().await.unwrap());
         assert!(local_space1
-            .lookup_handle_in_tree(&test_label("alice"), tip1)
+            .lookup_keyname_in_tree(&test_label("alice"), tip1)
             .await
             .unwrap()
             .is_some());
         assert!(local_space2
-            .lookup_handle_in_tree(&test_label("alice"), tip2)
+            .lookup_keyname_in_tree(&test_label("alice"), tip2)
             .await
             .unwrap()
             .is_none());
 
         // bob only in space2
         assert!(local_space1
-            .lookup_handle_in_tree(&test_label("bob"), tip1)
+            .lookup_keyname_in_tree(&test_label("bob"), tip1)
             .await
             .unwrap()
             .is_none());
         assert!(local_space2
-            .lookup_handle_in_tree(&test_label("bob"), tip2)
+            .lookup_keyname_in_tree(&test_label("bob"), tip2)
             .await
             .unwrap()
             .is_some());
@@ -1565,7 +1571,7 @@ mod tests {
         // Initially no commits
         let status = local_space.status().await.unwrap();
         assert_eq!(status.commitments, 0);
-        assert_eq!(status.staged_handles, 0);
+        assert_eq!(status.staged_keynames, 0);
 
         // Add and commit
         let req = make_request("alice@example", &[0x01; 25]);
@@ -1574,7 +1580,7 @@ mod tests {
 
         let status = local_space.status().await.unwrap();
         assert_eq!(status.commitments, 1);
-        assert_eq!(status.staged_handles, 0);
+        assert_eq!(status.staged_keynames, 0);
     }
 
     #[tokio::test]

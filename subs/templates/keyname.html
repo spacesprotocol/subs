@@ -1,17 +1,17 @@
 {% extends "base.html" %}
-{% block title %}{{ handle }}{{ space }} - subsd{% endblock %}
+{% block title %}{{ keyname }}{{ space }} - subsd{% endblock %}
 {% block nav_dashboard_cls %}active{% endblock %}
 
 {% block topbar_left %}
 <a href="/ui/spaces/{{ space|urlencode }}" class="topbar-back">← {{ space }}</a>
 <div class="topbar-divider"></div>
-<span class="topbar-title">{{ handle }}{{ space }}</span>
+<span class="topbar-title">{{ keyname }}{{ space }}</span>
 {% endblock %}
 
 {% block content %}
 <div class="anim" style="display:flex;flex-direction:column;gap:16px">
 
-    <!-- Handle Info -->
+    <!-- Keyname Info -->
     <div class="card anim" style="animation-delay:.04s">
         <div class="section-header"><h3>Details</h3></div>
         <div class="section-body" id="handleInfo" style="color:var(--text-muted);font-size:13px">Loading...</div>
@@ -31,7 +31,7 @@
             <button onclick="queryHandle()" class="btn-sm">↻ Refresh</button>
         </div>
         <div class="section-body" id="queryResult">
-            <pre class="code-block">Click "Query Fabric" to resolve this handle</pre>
+            <pre class="code-block">Click "Query Fabric" to resolve this keyname</pre>
         </div>
     </div>
 </div>
@@ -40,7 +40,7 @@
 {% block scripts %}
 <script>
 const space = '{{ space }}';
-const handle = '{{ handle }}';
+const handle = '{{ keyname }}';
 const fullHandle = handle + space;
 let handleData = null;
 
@@ -79,7 +79,7 @@ async function loadHandle() {
     try {
         const r = await fetch(`/spaces/${encodeURIComponent(space)}/handles/${encodeURIComponent(handle)}`);
         if (!r.ok) {
-            document.getElementById('handleInfo').innerHTML = '<span style="color:var(--red)">Handle not found</span>';
+            document.getElementById('handleInfo').innerHTML = '<span style="color:var(--red)">Keyname not found</span>';
             return;
         }
         handleData = await r.json();
@@ -95,7 +95,7 @@ function renderInfo(h) {
     info.innerHTML = `
         <div class="detail-grid">
             <div>
-                <div class="detail-label">Handle</div>
+                <div class="detail-label">Keyname</div>
                 <div class="detail-value">${esc(h.name)}${esc(space)}</div>
             </div>
             <div>
@@ -156,7 +156,7 @@ function renderActions(h) {
     const pubLabel = h.publish_status ? 'Re-publish Certificate' : 'Publish Certificate';
     btns += `<button onclick="publishCert()" class="btn-secondary">${pubLabel}</button>`;
     btns += `<button onclick="downloadCert()" class="btn-secondary">Download Certificates</button>`;
-    btns += `<button onclick="downloadMessage()" class="btn-secondary" title="The exact bytes publishing this handle would broadcast">Download Message</button>`;
+    btns += `<button onclick="downloadMessage()" class="btn-secondary" title="The exact bytes publishing this keyname would broadcast">Download Message</button>`;
     btns += `<button onclick="queryHandle()" class="btn-secondary">Query Fabric</button>`;
     actions.innerHTML = btns;
 }
@@ -172,7 +172,7 @@ async function togglePark(parked) {
         });
         const j = await r.json();
         if (r.ok) {
-            showResult(parked ? 'Handle parked' : 'Handle unparked', true);
+            showResult(parked ? 'Keyname parked' : 'Keyname unparked', true);
             loadHandle();
         } else {
             showResult(j.error || JSON.stringify(j), false);
@@ -242,7 +242,7 @@ async function downloadCert() {
     }
 }
 
-// The exact bytes publishing this handle would broadcast. Downloaded rather
+// The exact bytes publishing this keyname would broadcast. Downloaded rather
 // than shown: it is binary, and the root certificate alone is ~224 KB.
 async function downloadMessage() {
     try {

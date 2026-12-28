@@ -59,7 +59,7 @@ pub struct CommitBody {
     pub dry_run: bool,
 }
 
-/// POST /spaces/{space}/commit - Commit staged handles locally
+/// POST /spaces/{space}/commit - Commit staged keynames locally
 pub async fn commit_local(
     State(state): State<AppState>,
     Path(space): Path<String>,
@@ -84,7 +84,7 @@ pub async fn commit_local(
             space: space.clone(),
             prev_root: None,
             root: String::new(),
-            handles_committed: 0,
+            keynames_committed: 0,
             is_initial: false,
         }));
     }
@@ -229,21 +229,22 @@ async fn fetch_job_progress(
 /// tiny — it must stay well *above* the byte-derived size, or it silently
 /// caps growth and the measurement does nothing.
 ///
-/// Measured against a 20k-handle backlog: batches converge to ~500
+/// Measured against a 20k-keyname backlog: batches converge to ~500
 /// certificates for ~445 KB, so bytes bind well below this.
 pub(crate) const PUBLISH_BATCH_SIZE: usize = 1000;
 
 #[derive(Serialize)]
 pub struct PublishResponse {
-    pub handles_published: usize,
+    #[serde(rename = "handles_published")]
+    pub keynames_published: usize,
     pub remaining: usize,
 }
 
 #[derive(Deserialize, Default)]
 pub struct PublishBody {
-    /// Publish only these specific handles (empty = all unpublished)
-    #[serde(default)]
-    pub handles: Vec<String>,
+    /// Publish only these specific keynames (empty = all unpublished)
+    #[serde(default, rename = "handles")]
+    pub keynames: Vec<String>,
 }
 
 /// POST /spaces/:space/publish - Publish certificates in batches
@@ -256,16 +257,16 @@ pub async fn publish_certs(
         .parse()
         .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid space: {}", e)))?;
 
-    let handles = body.map(|b| b.0.handles).unwrap_or_default();
+    let keynames = body.map(|b| b.0.keynames).unwrap_or_default();
 
     let (count, remaining) = state
         .operator
-        .publish_certs(&space, PUBLISH_BATCH_SIZE, &handles)
+        .publish_certs(&space, PUBLISH_BATCH_SIZE, &keynames)
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     Ok(Json(PublishResponse {
-        handles_published: count,
+        keynames_published: count,
         remaining,
     }))
 }
@@ -307,17 +308,17 @@ pub async fn rollback_local(
 
 #[derive(Deserialize)]
 pub struct ParkBody {
-    #[serde(default)]
-    pub handles: Vec<String>,
+    #[serde(default, rename = "handles")]
+    pub keynames: Vec<String>,
     #[serde(default)]
     pub parked: bool,
-    /// Bulk mode: park/unpark all staged handles matching search/filter
+    /// Bulk mode: park/unpark all staged keynames matching search/filter
     pub search: Option<String>,
     pub filter: Option<String>,
 }
 
-/// POST /spaces/:space/park - Park or unpark staged handles
-pub async fn park_handles(
+/// POST /spaces/:space/park - Park or unpark staged keynames
+pub async fn park_keynames(
     State(state): State<AppState>,
     Path(space): Path<String>,
     Json(body): Json<ParkBody>,
@@ -328,7 +329,7 @@ pub async fn park_handles(
 
     let count = state
         .operator
-        .set_parked(&space, &body.handles, body.parked, body.search, body.filter)
+        .set_parked(&space, &body.keynames, body.parked, body.search, body.filter)
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
@@ -337,14 +338,14 @@ pub async fn park_handles(
 
 #[derive(Deserialize)]
 pub struct RemoveBody {
-    #[serde(default)]
-    pub handles: Vec<String>,
+    #[serde(default, rename = "handles")]
+    pub keynames: Vec<String>,
     pub search: Option<String>,
     pub filter: Option<String>,
 }
 
-/// POST /spaces/:space/remove - Remove staged handles
-pub async fn remove_handles(
+/// POST /spaces/:space/remove - Remove staged keynames
+pub async fn remove_keynames(
     State(state): State<AppState>,
     Path(space): Path<String>,
     Json(body): Json<RemoveBody>,
@@ -355,7 +356,7 @@ pub async fn remove_handles(
 
     let count = state
         .operator
-        .remove_staged(&space, &body.handles, body.search, body.filter)
+        .remove_staged(&space, &body.keynames, body.search, body.filter)
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 

@@ -1,8 +1,12 @@
 # Building a registry for subs
 
-A **registry** is the service that collects handle requests. `subs` stays
+A **registry** is the service that collects keyname requests. `subs` stays
 private — it holds wallet keys — and reaches out to the registry to collect
 work.
+
+> **Naming.** A *keyname* (e.g. `alice@example`) was previously called a
+> *handle*. The wire format keeps the field names `handle` and `handles` for
+> compatibility — they are the keyname.
 
 ```
 ┌──────────────────┐            ┌─────────┐
@@ -29,7 +33,7 @@ implementation you can run and read.
 
 Each pass, per space, subs:
 
-1. `GET /pending` — collect handles awaiting registration
+1. `GET /pending` — collect keynames awaiting registration
 2. stages them locally, validating and de-duplicating
 3. `POST /ack` — report what it took
 4. publishes certificates to the relay network
@@ -66,14 +70,14 @@ Return `200` with any body.
 
 ### `GET /pending`
 
-Return handles waiting to be staged. subs asks about **one space per request**:
+Return keynames waiting to be staged. subs asks about **one space per request**:
 
 ```
 GET /pending?space=@example
 GET /pending?space=%233438-1-0
 ```
 
-**Return only handles in that space.** A handle for a space this operator cannot
+**Return only keynames in that space.** A keyname for a space this operator cannot
 act on can never be staged, so it is never acked — serve it and it comes back
 every cycle, forever.
 
@@ -81,7 +85,7 @@ The value is a canonical space label, percent-encoded; numeric spaces look like
 `#3438-1-0`, so `#` arrives as `%23`.
 
 Scope includes spaces **delegated to the operator's wallet but not yet
-started** — staging the first handle adopts such a space automatically. Scope is
+started** — staging the first keyname adopts such a space automatically. Scope is
 recomputed every cycle, so a new delegation takes effect without restarting
 subs.
 
@@ -96,7 +100,7 @@ subs.
 
 | Field | Type | Notes |
 |---|---|---|
-| `handle` | string | `name@space` format. Must parse — see [Handle validation](#handle-validation). |
+| `handle` | string | `name@space` format. Must parse — see [Keyname validation](#keyname-validation). |
 | `script_pubkey` | string | Hex-encoded script pubkey of the owner's taproot address. |
 
 Return `{"handles": []}` when there's nothing pending — not `404`.
@@ -105,7 +109,7 @@ Return `{"handles": []}` when there's nothing pending — not `404`.
 staged for it that pass. subs retries next cycle. The request times out after 10
 seconds.
 
-Returning already-staged handles is harmless — subs de-duplicates — but
+Returning already-staged keynames is harmless — subs de-duplicates — but
 filtering them keeps payloads small.
 
 **Pagination** is optional: return the full set for the space, or cap it and let
@@ -114,7 +118,7 @@ Capping per space starves nothing, since each request covers one space.
 
 ### `POST /ack`
 
-Called once subs has decided each handle's fate.
+Called once subs has decided each keyname's fate.
 
 ```json
 {
@@ -127,7 +131,7 @@ Called once subs has decided each handle's fate.
 
 Move these out of your pending set. Return `2xx`; the body is ignored.
 
-**Every outcome is terminal** — a handle appears here only once settled, and
+**Every outcome is terminal** — a keyname appears here only once settled, and
 will not be offered again.
 
 | Outcome | Meaning | What to tell the user |
@@ -137,7 +141,7 @@ will not be offered again.
 | `already_committed_same_spk` | Already registered to this owner | Already theirs |
 | `already_staged_different_spk` | Another owner has it pending | **Cannot be fulfilled** |
 | `already_committed_different_spk` | Another owner already holds it | **Cannot be fulfilled** |
-| `invalid` | Not a parseable `name@space` handle | **Cannot be fulfilled** |
+| `invalid` | Not a parseable `name@space` keyname | **Cannot be fulfilled** |
 
 The last three can never succeed, however many times they are retried. If you
 take payment, they are your refund signal.
@@ -149,7 +153,7 @@ than errors.
 
 #### Retryable failures
 
-Some handles are neither staged nor settled: subs could not reach a decision,
+Some keynames are neither staged nor settled: subs could not reach a decision,
 typically because the space could not be loaded or the wallet could not operate
 it. These are **deliberately absent** from the ack body. They stay in
 `/pending`, and a later cycle picks them up once the operator's configuration is
@@ -166,27 +170,27 @@ Mark these committed and record the root. Return `2xx`.
 **This is not automatic.** It fires only when someone calls
 `POST /registry/notify` on subs with a `space` and `root`. If you need committed
 state and aren't calling that, track it by watching the chain or by querying the
-relay network for the handle's certificate.
+relay network for the keyname's certificate.
 
 ---
 
 ## Delivery semantics
 
-**At-least-once, never exactly-once.** A handle may be delivered more than once
-— an ack that fails after subs staged the handle is the ordinary case. Design so
+**At-least-once, never exactly-once.** A keyname may be delivered more than once
+— an ack that fails after subs staged the keyname is the ordinary case. Design so
 a repeat delivery is a no-op.
 
 **subs is the source of truth for what is registered**, not your registry. An
-ack of `staged` means subs accepted the handle into staging; it does not mean
-the handle is committed on-chain. Only the commit notification means that.
+ack of `staged` means subs accepted the keyname into staging; it does not mean
+the keyname is committed on-chain. Only the commit notification means that.
 
 ---
 
-## Handle validation
+## Keyname validation
 
 `handle` must parse as a spaces name in `name@space` form. One that doesn't is
 acked `invalid` and settled immediately, so it won't linger in your queue — but
-validate at intake anyway. A malformed handle that reaches `/pending` has
+validate at intake anyway. A malformed keyname that reaches `/pending` has
 already cost a round trip and, if you charged for it, a refund.
 
 ---
@@ -218,9 +222,9 @@ network.
 - [ ] `GET /pending` returns the documented shape, `{"handles": []}` when empty
 - [ ] `GET /pending` filters on `?space=`
 - [ ] `GET /pending` includes spaces delegated to the operator but not yet started
-- [ ] `POST /ack` reads a per-handle `outcome` and is idempotent
+- [ ] `POST /ack` reads a per-keyname `outcome` and is idempotent
 - [ ] The `*_different_spk` and `invalid` outcomes are surfaced to the user, and refunded if paid
-- [ ] Handles absent from an ack stay pending — they are retryable, not settled
-- [ ] Handles are validated as `name@space` **at intake**
-- [ ] Repeat delivery of the same handle is a no-op
+- [ ] Keynames absent from an ack stay pending — they are retryable, not settled
+- [ ] Keynames are validated as `name@space` **at intake**
+- [ ] Repeat delivery of the same keyname is a no-op
 - [ ] `POST /committed` implemented, if you need committed state

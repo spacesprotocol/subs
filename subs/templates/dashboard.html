@@ -85,18 +85,18 @@
                 </div>
                 <div class="card-stats">
                     <div>
-                        <div class="card-stat-label">Handles</div>
-                        <div class="card-stat-value" style="color:var(--text-primary)">{{ space.total_handles }}</div>
+                        <div class="card-stat-label">Keynames</div>
+                        <div class="card-stat-value" style="color:var(--text-primary)">{{ space.total_keynames }}</div>
                     </div>
                     <div class="card-sep"></div>
                     <div>
                         <div class="card-stat-label">Committed</div>
-                        <div class="card-stat-value" style="color:var(--green)">{{ space.committed_handles }}</div>
+                        <div class="card-stat-value" style="color:var(--green)">{{ space.committed_keynames }}</div>
                     </div>
                     <div class="card-sep"></div>
                     <div>
                         <div class="card-stat-label">Staged</div>
-                        <div class="card-stat-value" style="color:{% if space.staged_handles > 0 %}var(--accent){% else %}var(--text-muted){% endif %}">{{ space.staged_handles }}</div>
+                        <div class="card-stat-value" style="color:{% if space.staged_keynames > 0 %}var(--accent){% else %}var(--text-muted){% endif %}">{{ space.staged_keynames }}</div>
                     </div>
                     {% if space.pending_proofs > 0 %}
                     <div class="card-sep"></div>

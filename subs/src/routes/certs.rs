@@ -16,56 +16,57 @@ use super::json_error;
 pub struct IssueCertResponse {
     /// Base64-encoded root certificate
     pub root_cert: String,
-    /// Base64-encoded handle certificate (null for space-only certs)
-    pub handle_cert: Option<String>,
+    /// Base64-encoded keyname certificate (null for space-only certs)
+    #[serde(rename = "handle_cert")]
+    pub keyname_cert: Option<String>,
 }
 
-/// GET /certs/:handle - Issue certificate for handle
+/// GET /certs/:handle - Issue certificate for keyname
 ///
-/// Handle can be:
+/// Keyname can be:
 /// - `@space` - issues root certificate only
-/// - `alice@space` - issues root + handle certificate
+/// - `alice@space` - issues root + keyname certificate
 pub async fn issue_cert(
     State(state): State<AppState>,
-    Path(handle): Path<String>,
+    Path(keyname): Path<String>,
 ) -> Result<Json<IssueCertResponse>, Response> {
     use spaces_protocol::sname::SName;
 
-    let handle: SName = handle
+    let keyname: SName = keyname
         .parse()
-        .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid handle: {}", e)))?;
+        .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid keyname: {}", e)))?;
 
-    let (root_cert, handle_cert) = state
+    let (root_cert, keyname_cert) = state
         .operator
-        .issue_cert(&handle)
+        .issue_cert(&keyname)
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
     let root_bytes = borsh::to_vec(&root_cert)
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("failed to serialize root cert: {}", e)))?;
 
-    let handle_bytes = match handle_cert {
+    let keyname_bytes = match keyname_cert {
         Some(cert) => Some(
             borsh::to_vec(&cert)
-                .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("failed to serialize handle cert: {}", e)))?
+                .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("failed to serialize keyname cert: {}", e)))?
         ),
         None => None,
     };
 
     Ok(Json(IssueCertResponse {
         root_cert: base64::engine::general_purpose::STANDARD.encode(&root_bytes),
-        handle_cert: handle_bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(&b)),
+        keyname_cert: keyname_bytes.map(|b| base64::engine::general_purpose::STANDARD.encode(&b)),
     }))
 }
 
-/// GET /certs/:handle/message - The exact bytes publishing this handle would
+/// GET /certs/:handle/message - The exact bytes publishing this keyname would
 /// broadcast.
 ///
 /// A debugging aid: this is what `submit_certs` builds and hands to the relay,
 /// so it can be inspected or replayed without going through a publish.
 ///
 /// Nothing is recorded. Publishing tracks message sizes to size the next batch,
-/// and marks handles published — an export that did either would perturb the
+/// and marks keynames published — an export that did either would perturb the
 /// state it exists to inspect.
 ///
 /// The bytes are only meaningful against the chain tip they were built at:
@@ -73,19 +74,19 @@ pub async fn issue_cert(
 /// a durable artifact. It needs an RPC but no fabric, since nothing is sent.
 pub async fn export_message(
     State(state): State<AppState>,
-    Path(handle): Path<String>,
+    Path(keyname): Path<String>,
 ) -> Result<Response, Response> {
     use spaces_protocol::sname::SName;
 
-    let handle: SName = handle
+    let keyname: SName = keyname
         .parse()
-        .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid handle: {}", e)))?;
+        .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid keyname: {}", e)))?;
 
-    let filename = format!("{}.message.bin", handle.to_string().replace(['@', '/'], "_"));
+    let filename = format!("{}.message.bin", keyname.to_string().replace(['@', '/'], "_"));
 
     let certs = state
         .operator
-        .issue_certs(vec![handle])
+        .issue_certs(vec![keyname])
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 

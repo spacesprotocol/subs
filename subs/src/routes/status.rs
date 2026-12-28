@@ -7,7 +7,7 @@ use axum::{
     response::Response,
 };
 use serde::{Deserialize, Serialize};
-use subs_core::{HandlesListResult, SpaceStatus, StatusResult};
+use subs_core::{KeynamesListResult, SpaceStatus, StatusResult};
 
 use crate::state::AppState;
 use super::json_error;
@@ -106,7 +106,7 @@ pub async fn operate_space(
 }
 
 #[derive(Deserialize)]
-pub struct HandlesQuery {
+pub struct KeynamesQuery {
     #[serde(default = "default_page")]
     pub page: usize,
     #[serde(default = "default_per_page")]
@@ -118,11 +118,11 @@ pub struct HandlesQuery {
 fn default_page() -> usize { 1 }
 fn default_per_page() -> usize { 20 }
 
-/// GET /spaces/:space/handles/:handle - Get a single handle by name
-pub async fn get_handle(
+/// GET /spaces/:space/handles/:handle - Get a single keyname by name
+pub async fn get_keyname(
     State(state): State<AppState>,
-    Path((space, handle)): Path<(String, String)>,
-) -> Result<Json<subs_core::HandleInfo>, Response> {
+    Path((space, keyname)): Path<(String, String)>,
+) -> Result<Json<subs_core::KeynameInfo>, Response> {
     let space = space
         .parse()
         .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid space: {}", e)))?;
@@ -133,24 +133,24 @@ pub async fn get_handle(
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
-    let handle_info = state
+    let keyname_info = state
         .operator
-        .get_handle_info(&space, &handle)
+        .get_keyname_info(&space, &keyname)
         .await
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
-    match handle_info {
+    match keyname_info {
         Some(h) => Ok(Json(h)),
-        None => Err(json_error(StatusCode::NOT_FOUND, "handle not found")),
+        None => Err(json_error(StatusCode::NOT_FOUND, "keyname not found")),
     }
 }
 
-/// GET /spaces/:space/handles - List handles with pagination
-pub async fn list_handles(
+/// GET /spaces/:space/handles - List keynames with pagination
+pub async fn list_keynames(
     State(state): State<AppState>,
     Path(space): Path<String>,
-    Query(query): Query<HandlesQuery>,
-) -> Result<Json<HandlesListResult>, Response> {
+    Query(query): Query<KeynamesQuery>,
+) -> Result<Json<KeynamesListResult>, Response> {
     let space = space
         .parse()
         .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid space: {}", e)))?;
@@ -164,7 +164,7 @@ pub async fn list_handles(
 
     state
         .operator
-        .list_handles(&space, query.page, query.per_page, query.search, query.filter)
+        .list_keynames(&space, query.page, query.per_page, query.search, query.filter)
         .await
         .map(Json)
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))

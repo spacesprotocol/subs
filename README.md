@@ -1,7 +1,7 @@
 <p align="center">
   <h2>subs</h2>
   <p>
-    🟠 <i>create, prove & verify Bitcoin handles off-chain</i>
+    🟠 <i>create, prove & verify Bitcoin keynames off-chain</i>
     <br/>
    </p>
 </p>
@@ -12,9 +12,9 @@
 
 **Basic principle**
 
-1. Add handles to a Merkle tree & commit the 32-byte root to Bitcoin.
+1. Add keynames to a Merkle tree & commit the 32-byte root to Bitcoin.
 
-2. New handles must prove non-existence in the previous root(s).
+2. New keynames must prove non-existence in the previous root(s).
 
 3. Subs compresses these proofs: STARK or SNARK → root cert.
 
@@ -73,11 +73,11 @@ subs \
 
 Then open http://localhost:7777 in a browser. Under **Settings**, set the prover URL to `http://127.0.0.1:8888` so subs can dispatch proofs.
 
-From the UI you can stage handles, run local commits, broadcast on-chain commitments, and issue / export certificates.
+From the UI you can stage keynames, run local commits, broadcast on-chain commitments, and issue / export certificates.
 
 ### 3. Connect a registry (optional)
 
-A registry is the public-facing service where users request handles, keeping subs private since it holds wallet keys. subs polls it, stages what it finds, and publishes certificates.
+A registry is the public-facing service where users request keynames, keeping subs private since it holds wallet keys. subs polls it, stages what it finds, and publishes certificates.
 
 See [REGISTRY.md](REGISTRY.md) to build one, and [`examples/registry-server`](examples/registry-server) for a working reference.
 

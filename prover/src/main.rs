@@ -74,12 +74,12 @@ enum Commands {
         #[arg(short, long)]
         output: Option<PathBuf>,
     },
-    /// Benchmark: estimate proving cost for inserting handles into a tree
+    /// Benchmark: estimate proving cost for inserting keynames into a tree
     Bench {
-        /// Number of existing handles in the tree
+        /// Number of existing keynames in the tree
         #[arg(long, default_value = "10000")]
         existing: usize,
-        /// Number of new handles to insert
+        /// Number of new keynames to insert
         #[arg(long, default_value = "100")]
         insert: usize,
     },
@@ -173,7 +173,7 @@ fn compress(input: &CompressInput) -> Result<Vec<u8>> {
 
 fn run_bench(existing: usize, insert: usize) -> Result<()> {
     eprintln!(
-        "Building tree with {} existing handles, {} inserts...",
+        "Building tree with {} existing keynames, {} inserts...",
         existing, insert
     );
     let start = std::time::Instant::now();
@@ -197,7 +197,7 @@ fn run_bench(existing: usize, insert: usize) -> Result<()> {
     };
 
     eprintln!(
-        "Estimating proof for {} handles inserted into tree of {}...",
+        "Estimating proof for {} keynames inserted into tree of {}...",
         insert, existing
     );
     let estimate = prover.estimate(&request, calibration.as_ref())?;

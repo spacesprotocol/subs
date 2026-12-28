@@ -1,6 +1,6 @@
 //! Example Registry Server for Subs
 //!
-//! Accepts handle registrations, exposes a work queue to subsd, and receives
+//! Accepts keyname registrations, exposes a work queue to subsd, and receives
 //! commit notifications. Two API keys guard the non-public surface:
 //!
 //! - `REGISTRY_API_KEY` → required on `POST /register`, this example's own
@@ -47,7 +47,7 @@ use tower_http::trace::TraceLayer;
 #[derive(Parser)]
 #[command(
     name = "registry-server",
-    about = "Example registry server for subs handle registration",
+    about = "Example registry server for subs keyname registration",
     version
 )]
 struct Cli {
@@ -68,7 +68,8 @@ struct AppState {
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Registration {
-    handle: String,
+    #[serde(rename = "handle")]
+    keyname: String,
     script_pubkey: String,
     status: RegistrationStatus,
     commitment_root: Option<String>,
@@ -108,7 +109,7 @@ async fn main() -> anyhow::Result<()> {
 
     // Endpoints protected by REGISTRY_API_KEY (called by atbitcoin backend).
     let registry_routes = Router::new()
-        .route("/register", post(register_handle))
+        .route("/register", post(register_keyname))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_registry_key,
@@ -117,8 +118,8 @@ async fn main() -> anyhow::Result<()> {
     // Endpoints protected by SUBSD_API_KEY (called by subsd).
     let subsd_routes = Router::new()
         .route("/health", get(health))
-        .route("/pending", get(get_pending_handles))
-        .route("/ack", post(ack_handles))
+        .route("/pending", get(get_pending_keynames))
+        .route("/ack", post(ack_keynames))
         .route("/committed", post(committed))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -145,13 +146,13 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("  GET  /status/:handle    - User-facing status poll");
     tracing::info!("");
     tracing::info!("Requires REGISTRY_API_KEY (Bearer):");
-    tracing::info!("  POST /register          - Enqueue a handle for registration");
+    tracing::info!("  POST /register          - Enqueue a keyname for registration");
     tracing::info!("");
     tracing::info!("Requires SUBSD_API_KEY (Bearer):");
     tracing::info!("  GET  /health            - Liveness + token check");
     tracing::info!("  GET  /pending           - Pull work queue");
-    tracing::info!("  POST /ack               - Mark handles as staged");
-    tracing::info!("  POST /committed         - Notify committed handles");
+    tracing::info!("  POST /ack               - Mark keynames as staged");
+    tracing::info!("  POST /committed         - Notify committed keynames");
 
     let listener = tokio::net::TcpListener::bind(addr).await?;
     axum::serve(listener, app)
@@ -221,8 +222,9 @@ async fn health() -> &'static str {
 
 #[derive(Deserialize)]
 struct RegisterRequest {
-    /// Handle to register (e.g., "alice@example")
-    handle: String,
+    /// Keyname to register (e.g., "alice@example")
+    #[serde(rename = "handle")]
+    keyname: String,
     /// Script pubkey in hex (the owner's taproot address script)
     script_pubkey: String,
 }
@@ -233,31 +235,31 @@ struct RegisterResponse {
     message: String,
 }
 
-/// POST /register - Register a new handle
-async fn register_handle(
+/// POST /register - Register a new keyname
+async fn register_keyname(
     State(state): State<Arc<AppState>>,
     Json(req): Json<RegisterRequest>,
 ) -> impl IntoResponse {
-    tracing::info!("Registration request for handle: {}", req.handle);
+    tracing::info!("Registration request for keyname: {}", req.keyname);
 
-    if !req.handle.contains('@') {
+    if !req.keyname.contains('@') {
         return (
             StatusCode::BAD_REQUEST,
             Json(RegisterResponse {
                 success: false,
-                message: "Invalid handle format. Expected: name@space".to_string(),
+                message: "Invalid keyname format. Expected: name@space".to_string(),
             }),
         );
     }
 
     {
         let registrations = state.registrations.read().await;
-        if registrations.iter().any(|r| r.handle == req.handle) {
+        if registrations.iter().any(|r| r.keyname == req.keyname) {
             return (
                 StatusCode::CONFLICT,
                 Json(RegisterResponse {
                     success: false,
-                    message: "Handle already registered".to_string(),
+                    message: "Keyname already registered".to_string(),
                 }),
             );
         }
@@ -266,26 +268,27 @@ async fn register_handle(
     {
         let mut registrations = state.registrations.write().await;
         registrations.push(Registration {
-            handle: req.handle.clone(),
+            keyname: req.keyname.clone(),
             script_pubkey: req.script_pubkey,
             status: RegistrationStatus::Pending,
             commitment_root: None,
         });
     }
 
-    tracing::info!("Handle {} added to pending registrations", req.handle);
+    tracing::info!("Keyname {} added to pending registrations", req.keyname);
     (
         StatusCode::OK,
         Json(RegisterResponse {
             success: true,
-            message: format!("Handle {} has been queued for registration", req.handle),
+            message: format!("Keyname {} has been queued for registration", req.keyname),
         }),
     )
 }
 
 #[derive(Serialize)]
 struct StatusResponse {
-    handle: String,
+    #[serde(rename = "handle")]
+    keyname: String,
     status: String,
     commitment_root: Option<String>,
 }
@@ -293,11 +296,11 @@ struct StatusResponse {
 /// GET /status/:handle - Get registration status (public)
 async fn get_status(
     State(state): State<Arc<AppState>>,
-    Path(handle): Path<String>,
+    Path(keyname): Path<String>,
 ) -> impl IntoResponse {
     let registrations = state.registrations.read().await;
 
-    if let Some(reg) = registrations.iter().find(|r| r.handle == handle) {
+    if let Some(reg) = registrations.iter().find(|r| r.keyname == keyname) {
         let status_str = match reg.status {
             RegistrationStatus::Pending => "pending",
             RegistrationStatus::Staged => "staged",
@@ -305,13 +308,13 @@ async fn get_status(
             RegistrationStatus::Rejected => "rejected",
         };
         Json(StatusResponse {
-            handle: reg.handle.clone(),
+            keyname: reg.keyname.clone(),
             status: status_str.to_string(),
             commitment_root: reg.commitment_root.clone(),
         })
     } else {
         Json(StatusResponse {
-            handle,
+            keyname,
             status: "not_found".to_string(),
             commitment_root: None,
         })
@@ -319,17 +322,19 @@ async fn get_status(
 }
 
 #[derive(Serialize)]
-struct PendingHandle {
-    handle: String,
+struct PendingKeyname {
+    #[serde(rename = "handle")]
+    keyname: String,
     script_pubkey: String,
 }
 
 #[derive(Serialize)]
 struct PendingResponse {
-    handles: Vec<PendingHandle>,
+    #[serde(rename = "handles")]
+    keynames: Vec<PendingKeyname>,
 }
 
-/// GET /pending - Get pending handles for subsd to stage
+/// GET /pending - Get pending keynames for subsd to stage
 #[derive(Deserialize)]
 struct PendingQuery {
     /// The single space the caller is asking about, e.g. "@example".
@@ -338,53 +343,55 @@ struct PendingQuery {
     space: Option<String>,
 }
 
-/// The space a handle belongs to: everything after the last '@'.
-fn handle_space(handle: &str) -> Option<String> {
-    handle.rsplit_once('@').map(|(_, space)| format!("@{}", space))
+/// The space a keyname belongs to: everything after the last '@'.
+fn keyname_space(keyname: &str) -> Option<String> {
+    keyname.rsplit_once('@').map(|(_, space)| format!("@{}", space))
 }
 
-async fn get_pending_handles(
+async fn get_pending_keynames(
     State(state): State<Arc<AppState>>,
     Query(q): Query<PendingQuery>,
 ) -> impl IntoResponse {
     let registrations = state.registrations.read().await;
 
-    let pending: Vec<PendingHandle> = registrations
+    let pending: Vec<PendingKeyname> = registrations
         .iter()
         .filter(|r| r.status == RegistrationStatus::Pending)
         // Only hand over work for the space that was asked about. Without
-        // this, handles for a space subsd cannot act on come back on every
+        // this, keynames for a space subsd cannot act on come back on every
         // cycle and are never acked, because they can never stage.
         .filter(|r| match &q.space {
             None => true,
-            Some(want) => handle_space(&r.handle).as_deref() == Some(want.as_str()),
+            Some(want) => keyname_space(&r.keyname).as_deref() == Some(want.as_str()),
         })
         // A real registry would paginate here; subsd stages a whole response
         // in one pass, so capping the page and letting the next cycle collect
         // the rest is the natural place to bound it.
-        .map(|r| PendingHandle {
-            handle: r.handle.clone(),
+        .map(|r| PendingKeyname {
+            keyname: r.keyname.clone(),
             script_pubkey: r.script_pubkey.clone(),
         })
         .collect();
 
     match &q.space {
-        Some(space) => tracing::info!("Returning {} pending handles for {}", pending.len(), space),
-        None => tracing::info!("Returning {} pending handles (unscoped)", pending.len()),
+        Some(space) => tracing::info!("Returning {} pending keynames for {}", pending.len(), space),
+        None => tracing::info!("Returning {} pending keynames (unscoped)", pending.len()),
     }
-    Json(PendingResponse { handles: pending })
+    Json(PendingResponse { keynames: pending })
 }
 
 #[derive(Deserialize)]
 struct AckEntry {
-    handle: String,
-    /// Why the handle is settled. See REGISTRY.md; every value is terminal.
+    #[serde(rename = "handle")]
+    keyname: String,
+    /// Why the keyname is settled. See REGISTRY.md; every value is terminal.
     outcome: String,
 }
 
 #[derive(Deserialize)]
 struct AckRequest {
-    handles: Vec<AckEntry>,
+    #[serde(rename = "handles")]
+    keynames: Vec<AckEntry>,
 }
 
 #[derive(Serialize)]
@@ -392,30 +399,30 @@ struct AckResponse {
     acknowledged: usize,
 }
 
-/// POST /ack - Record the outcome subsd reached for each handle.
+/// POST /ack - Record the outcome subsd reached for each keyname.
 ///
 /// Every outcome is terminal, so all of them leave /pending. A real registry
 /// would branch here: `staged` is on its way, while the `*_different_spk` and
 /// `invalid` outcomes mean the request can never be fulfilled and the user
 /// should be told — and refunded, if they paid.
-async fn ack_handles(
+async fn ack_keynames(
     State(state): State<Arc<AppState>>,
     Json(req): Json<AckRequest>,
 ) -> impl IntoResponse {
     let mut registrations = state.registrations.write().await;
     let mut count = 0;
 
-    for entry in &req.handles {
-        if let Some(reg) = registrations.iter_mut().find(|r| r.handle == entry.handle) {
+    for entry in &req.keynames {
+        if let Some(reg) = registrations.iter_mut().find(|r| r.keyname == entry.keyname) {
             if reg.status == RegistrationStatus::Pending {
                 reg.status = match entry.outcome.as_str() {
                     "staged" | "already_staged_same_spk" => RegistrationStatus::Staged,
                     // Already registered to the requested owner: the request is
                     // fulfilled, not refused. Rejecting it would tell a paying
-                    // user their own handle was denied.
+                    // user their own keyname was denied.
                     "already_committed_same_spk" => RegistrationStatus::Committed,
                     // Unfulfillable: taken by another script pubkey, or never
-                    // a valid handle. Parked as Rejected rather than Staged so
+                    // a valid keyname. Parked as Rejected rather than Staged so
                     // it isn't reported as in-flight forever.
                     "already_committed_different_spk"
                     | "already_staged_different_spk"
@@ -426,15 +433,15 @@ async fn ack_handles(
                     // read the table in REGISTRY.md, not to assume refusal.
                     other => {
                         tracing::warn!(
-                            "Handle {}: unrecognised outcome {:?}; treating as rejected",
-                            entry.handle,
+                            "Keyname {}: unrecognised outcome {:?}; treating as rejected",
+                            entry.keyname,
                             other
                         );
                         RegistrationStatus::Rejected
                     }
                 };
                 count += 1;
-                tracing::info!("Handle {} acked: {}", entry.handle, entry.outcome);
+                tracing::info!("Keyname {} acked: {}", entry.keyname, entry.outcome);
             }
         }
     }
@@ -445,7 +452,8 @@ async fn ack_handles(
 #[derive(Deserialize)]
 struct CommittedPayload {
     root: String,
-    handles: Vec<String>,
+    #[serde(rename = "handles")]
+    keynames: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -454,26 +462,26 @@ struct CommittedResponse {
     updated: usize,
 }
 
-/// POST /committed - Called by subsd when handles are committed on-chain
+/// POST /committed - Called by subsd when keynames are committed on-chain
 async fn committed(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<CommittedPayload>,
 ) -> impl IntoResponse {
     tracing::info!(
-        "Webhook: {} handles committed with root {}",
-        payload.handles.len(),
+        "Webhook: {} keynames committed with root {}",
+        payload.keynames.len(),
         payload.root
     );
 
     let mut registrations = state.registrations.write().await;
     let mut count = 0;
 
-    for handle in &payload.handles {
-        if let Some(reg) = registrations.iter_mut().find(|r| r.handle == *handle) {
+    for keyname in &payload.keynames {
+        if let Some(reg) = registrations.iter_mut().find(|r| r.keyname == *keyname) {
             reg.status = RegistrationStatus::Committed;
             reg.commitment_root = Some(payload.root.clone());
             count += 1;
-            tracing::info!("Handle {} marked as committed", handle);
+            tracing::info!("Keyname {} marked as committed", keyname);
         }
     }
 

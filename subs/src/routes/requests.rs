@@ -1,4 +1,4 @@
-//! Handle request endpoints.
+//! Keyname request endpoints.
 
 use axum::{
     extract::State,
@@ -7,17 +7,17 @@ use axum::{
     response::Response,
 };
 use serde::{Deserialize, Serialize};
-use subs_core::{AddResult, HandleRequest};
+use subs_core::{AddResult, KeynameRequest};
 
 use crate::state::AppState;
 use super::json_error;
 
 #[derive(Deserialize)]
 pub struct AddRequestsBody {
-    pub requests: Vec<HandleRequest>,
+    pub requests: Vec<KeynameRequest>,
 }
 
-/// POST /requests - Add handle requests
+/// POST /requests - Add keyname requests
 pub async fn add_requests(
     State(state): State<AppState>,
     Json(body): Json<AddRequestsBody>,
@@ -36,19 +36,20 @@ pub async fn add_requests(
 
 #[derive(Deserialize)]
 pub struct GenerateRequestBody {
-    pub handle: String,
+    #[serde(rename = "handle")]
+    pub keyname: String,
     #[serde(default)]
     pub script_pubkey: Option<String>,
 }
 
 #[derive(Serialize)]
 pub struct GenerateRequestResponse {
-    pub request: HandleRequest,
+    pub request: KeynameRequest,
     /// Private key (WIF format) if generated, null if script_pubkey was provided
     pub private_key: Option<String>,
 }
 
-/// POST /requests/generate - Generate a new handle request with optional keypair
+/// POST /requests/generate - Generate a new keyname request with optional keypair
 pub async fn generate_request(
     Json(body): Json<GenerateRequestBody>,
 ) -> Result<Json<GenerateRequestResponse>, Response> {
@@ -59,10 +60,10 @@ pub async fn generate_request(
     use bitcoin::{PrivateKey, Network};
     use spaces_protocol::sname::SName;
 
-    let handle: SName = body
-        .handle
+    let keyname: SName = body
+        .keyname
         .parse()
-        .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid handle: {}", e)))?;
+        .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid keyname: {}", e)))?;
 
     let (script_pubkey, private_key) = if let Some(spk) = body.script_pubkey {
         (spk, None)
@@ -83,8 +84,8 @@ pub async fn generate_request(
         (spk, Some(private_key.to_wif()))
     };
 
-    let request = HandleRequest {
-        handle,
+    let request = KeynameRequest {
+        keyname,
         script_pubkey,
         dev_private_key: private_key.clone(),
     };
@@ -99,9 +100,9 @@ pub async fn generate_request(
 pub struct BulkGenerateBody {
     /// Space name (e.g. "@test10000")
     pub space: String,
-    /// Number of handles to generate and stage
+    /// Number of keynames to generate and stage
     pub count: usize,
-    /// Optional prefix for handle names (default: "h")
+    /// Optional prefix for keynames (default: "h")
     #[serde(default = "default_prefix")]
     pub prefix: String,
 }
@@ -115,7 +116,7 @@ pub struct BulkGenerateResponse {
     pub staged: usize,
 }
 
-/// POST /requests/bulk-generate - Generate and stage N handles with random keys
+/// POST /requests/bulk-generate - Generate and stage N keynames with random keys
 pub async fn bulk_generate(
     State(state): State<AppState>,
     Json(body): Json<BulkGenerateBody>,
@@ -136,14 +137,14 @@ pub async fn bulk_generate(
     for _ in 0..body.count {
         // Random rather than sequential from 0. Sequential names collide with
         // everything generated before them, and duplicates are skipped
-        // silently, so asking for 100 against a space holding 100k handles
+        // silently, so asking for 100 against a space holding 100k keynames
         // used to stage nothing at all -- you had to ask for 100_100 to reach
         // fresh names. 64 bits of suffix makes a collision irrelevant here.
         let suffix: u64 = rand::random();
-        let handle_str = format!("{}{:016x}{}", body.prefix, suffix, body.space);
-        let handle: spaces_protocol::sname::SName = handle_str
+        let keyname_str = format!("{}{:016x}{}", body.prefix, suffix, body.space);
+        let keyname: spaces_protocol::sname::SName = keyname_str
             .parse()
-            .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid handle {}: {}", handle_str, e)))?;
+            .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid keyname {}: {}", keyname_str, e)))?;
 
         let (secret_key, public_key) = secp.generate_keypair(&mut rand::thread_rng());
         let (xonly, _parity) = public_key.x_only_public_key();
@@ -155,8 +156,8 @@ pub async fn bulk_generate(
         let script_pubkey = hex::encode(script.as_bytes());
 
         let private_key = PrivateKey::new(secret_key, Network::Bitcoin);
-        requests.push(HandleRequest {
-            handle,
+        requests.push(KeynameRequest {
+            keyname,
             script_pubkey,
             dev_private_key: Some(private_key.to_wif()),
         });

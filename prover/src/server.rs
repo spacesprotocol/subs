@@ -116,7 +116,7 @@ pub struct ErrorResponse {
 /// Maximum accepted request body.
 ///
 /// Proving requests scale with the batch: the zk input alone is 64 bytes per
-/// handle, so a 50k-handle commitment is ~3 MB before the exclusion proof, and
+/// keyname, so a 50k-keyname commitment is ~3 MB before the exclusion proof, and
 /// axum's 2 MB default rejects it with a 413 that reads like a prover fault.
 /// Bodies are buffered in memory, so this is a memory bound as much as a
 /// policy one — generous rather than tight, since the failure mode of setting

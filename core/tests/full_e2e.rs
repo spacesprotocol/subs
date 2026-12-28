@@ -12,7 +12,7 @@ use spaces_protocol::sname::SName;
 use spaces_testutil::TestRig;
 use spaces_wallet::Subject;
 use spaces_wallet::export::WalletExport;
-use subs_core::{HandleRequest, Operator};
+use subs_core::{KeynameRequest, Operator};
 use subs_prover::Prover;
 use tempfile::TempDir;
 
@@ -39,12 +39,12 @@ impl<'a> TestContext<'a> {
         delegate_space(self.rig, ALICE, &self.space_name).await;
     }
 
-    fn handle(&self, name: &str) -> String {
+    fn keyname(&self, name: &str) -> String {
         format!("{}{}", name, self.space_name)
     }
 
-    fn request(&self, name: &str, spk: &[u8]) -> HandleRequest {
-        make_request(&self.handle(name), spk)
+    fn request(&self, name: &str, spk: &[u8]) -> KeynameRequest {
+        make_request(&self.keyname(name), spk)
     }
 }
 
@@ -103,9 +103,9 @@ async fn mine_and_sync(rig: &TestRig, blocks: usize) {
     sync_all(rig).await;
 }
 
-fn make_request(handle: &str, spk: &[u8]) -> HandleRequest {
-    HandleRequest {
-        handle: test_sname(handle),
+fn make_request(keyname: &str, spk: &[u8]) -> KeynameRequest {
+    KeynameRequest {
+        keyname: test_sname(keyname),
         script_pubkey: hex::encode(spk),
         dev_private_key: None,
     }
@@ -133,36 +133,36 @@ async fn test_certificate_flow(rig: &TestRig, temp_dir: &TempDir) {
     let ctx = TestContext::new(rig, temp_dir, 0).await;
     ctx.delegate().await;
 
-    // Stage handles
+    // Stage keynames
     ctx.operator.add_requests(vec![
         ctx.request("alice", &[0x01; 33]),
         ctx.request("bob", &[0x02; 33]),
     ]).await.expect("add_requests");
 
     // Temporary certificate (no prior commits, no exclusion proof)
-    let handle = test_sname(&ctx.handle("alice"));
-    let (_root_cert, handle_cert) = ctx.operator.issue_cert(&handle).await.expect("issue_cert");
-    let handle_cert = handle_cert.expect("handle cert");
-    assert_temp_cert(&handle_cert, false);
+    let keyname = test_sname(&ctx.keyname("alice"));
+    let (_root_cert, keyname_cert) = ctx.operator.issue_cert(&keyname).await.expect("issue_cert");
+    let keyname_cert = keyname_cert.expect("keyname cert");
+    assert_temp_cert(&keyname_cert, false);
 
     // Commit locally then on-chain
     ctx.operator.commit_local(&ctx.space).await.expect("commit_local");
     ctx.operator.commit(&ctx.space, Some(FEE_RATE)).await.expect("commit");
     mine_and_sync(rig, 200).await;
 
-    // Final certificate (handle now committed)
-    let (_root_cert, handle_cert) = ctx.operator.issue_cert(&handle).await.expect("issue_cert");
-    let handle_cert = handle_cert.expect("handle cert");
-    assert_final_cert(&handle_cert);
+    // Final certificate (keyname now committed)
+    let (_root_cert, keyname_cert) = ctx.operator.issue_cert(&keyname).await.expect("issue_cert");
+    let keyname_cert = keyname_cert.expect("keyname cert");
+    assert_final_cert(&keyname_cert);
 
     // Temporary certificate with exclusion proof (prior commit exists)
     ctx.operator.add_requests(vec![ctx.request("staged", &[0x99; 33])]).await
         .expect("add_requests");
-    let staged_handle = test_sname(&ctx.handle("staged"));
-    let (_root_cert, handle_cert) = ctx.operator.issue_cert(&staged_handle).await
+    let staged_keyname = test_sname(&ctx.keyname("staged"));
+    let (_root_cert, keyname_cert) = ctx.operator.issue_cert(&staged_keyname).await
         .expect("issue_cert");
-    let handle_cert = handle_cert.expect("handle cert");
-    assert_temp_cert(&handle_cert, true);
+    let keyname_cert = keyname_cert.expect("keyname cert");
+    assert_temp_cert(&keyname_cert, true);
 }
 
 async fn test_commitment_chain(rig: &TestRig, temp_dir: &TempDir) {
@@ -216,15 +216,15 @@ async fn test_commitment_chain(rig: &TestRig, temp_dir: &TempDir) {
     assert_eq!(tip.state_root, root2);
     assert_eq!(tip.prev_root, Some(root1));
 
-    // Issue final certs for handles from both commits to confirm they
+    // Issue final certs for keynames from both commits to confirm they
     // work after proving and across multiple commits.
-    let handle1 = test_sname(&ctx.handle("user1"));
-    let (_root_cert, handle_cert) = ctx.operator.issue_cert(&handle1).await.expect("issue_cert user1");
-    assert_final_cert(&handle_cert.expect("handle cert"));
+    let keyname1 = test_sname(&ctx.keyname("user1"));
+    let (_root_cert, keyname_cert) = ctx.operator.issue_cert(&keyname1).await.expect("issue_cert user1");
+    assert_final_cert(&keyname_cert.expect("keyname cert"));
 
-    let handle3 = test_sname(&ctx.handle("user3"));
-    let (_root_cert, handle_cert) = ctx.operator.issue_cert(&handle3).await.expect("issue_cert user3");
-    assert_final_cert(&handle_cert.expect("handle cert"));
+    let keyname3 = test_sname(&ctx.keyname("user3"));
+    let (_root_cert, keyname_cert) = ctx.operator.issue_cert(&keyname3).await.expect("issue_cert user3");
+    assert_final_cert(&keyname_cert.expect("keyname cert"));
 
     // Verify status
     let status = ctx.operator.status().await.expect("status");

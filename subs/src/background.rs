@@ -37,12 +37,12 @@ const REGISTRY_POLL_INTERVAL: Duration = Duration::from_secs(2);
 /// publishes once per space per iteration, so without this the rate would
 /// scale with space count and could exceed the bucket on its own.
 ///
-/// The per-space (100 updates/min) and per-handle (3 per 5 min) content
+/// The per-space (100 updates/min) and per-keyname (3 per 5 min) content
 /// limits do not apply to this loop as of certrelay 0.2.7: they now charge
 /// only same-or-lower-epoch churn, i.e. cheap off-chain record bumps. A
 /// first publish is free, and a temp-to-final republish rides a new
 /// commitment, which advances the space's epoch_height and is likewise
-/// free. Only republishing a handle at an unchanged commitment is charged,
+/// free. Only republishing a keyname at an unchanged commitment is charged,
 /// which publish_certs does not do.
 const MESSAGE_SPACING: Duration = Duration::from_millis(1500);
 

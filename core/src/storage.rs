@@ -114,7 +114,7 @@ pub struct Commitment {
 }
 
 #[derive(Debug, Clone)]
-pub struct Handle {
+pub struct Keyname {
     pub id: i64,
     pub name: String,
     pub script_pubkey: Vec<u8>,
@@ -132,14 +132,14 @@ pub struct Handle {
     pub dev_private_key: Option<String>,
 }
 
-/// Selector for querying handles for publishing.
-pub enum HandleSelector {
-    /// Handles needing certs: unpublished or temp-published ready for
+/// Selector for querying keynames for publishing.
+pub enum KeynameSelector {
+    /// Keynames needing certs: unpublished or temp-published ready for
     /// finalization. The second field caps how many are returned; `None` means
     /// unbounded, which is only appropriate when the caller genuinely needs
     /// every row.
     Unpublished(Option<usize>, Option<usize>),
-    /// Specific committed handles by name (regardless of publish status).
+    /// Specific committed keynames by name (regardless of publish status).
     ByName(Vec<String>),
 }
 
@@ -579,10 +579,10 @@ impl Storage {
         .await?
     }
 
-    // Handles
+    // Keynames
 
-    /// Add a handle to the handles table (staged, with NULL commitment_root)
-    pub async fn add_handle(&self, name: &str, script_pubkey: &[u8], dev_private_key: Option<&str>) -> anyhow::Result<()> {
+    /// Add a keyname to the handles table (staged, with NULL commitment_root)
+    pub async fn add_keyname(&self, name: &str, script_pubkey: &[u8], dev_private_key: Option<&str>) -> anyhow::Result<()> {
         let conn = self.conn.clone();
         let name = name.to_string();
         let script_pubkey = script_pubkey.to_vec();
@@ -598,17 +598,17 @@ impl Storage {
         .await?
     }
 
-    pub async fn get_handle(&self, name: &str) -> anyhow::Result<Option<Handle>> {
+    pub async fn get_keyname(&self, name: &str) -> anyhow::Result<Option<Keyname>> {
         let conn = self.conn.clone();
         let name = name.to_string();
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
-            let handle = conn
+            let keyname = conn
                 .query_row(
                     "SELECT id, name, script_pubkey, commitment_root, commitment_idx, publish_status, published_temp_at_tip, parked, dev_private_key FROM handles WHERE name = ?",
                     params![name],
                     |row| {
-                        Ok(Handle {
+                        Ok(Keyname {
                             id: row.get(0)?,
                             name: row.get(1)?,
                             script_pubkey: row.get(2)?,
@@ -622,20 +622,20 @@ impl Storage {
                     },
                 )
                 .optional()?;
-            Ok(handle)
+            Ok(keyname)
         })
         .await?
     }
 
-    pub async fn list_handles(&self) -> anyhow::Result<Vec<Handle>> {
+    pub async fn list_keynames(&self) -> anyhow::Result<Vec<Keyname>> {
         let conn = self.conn.clone();
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
             let mut stmt = conn
                 .prepare("SELECT id, name, script_pubkey, commitment_root, commitment_idx, publish_status, published_temp_at_tip, parked, dev_private_key FROM handles ORDER BY name ASC")?;
-            let handles = stmt
+            let keynames = stmt
                 .query_map([], |row| {
-                    Ok(Handle {
+                    Ok(Keyname {
                         id: row.get(0)?,
                         name: row.get(1)?,
                         script_pubkey: row.get(2)?,
@@ -648,14 +648,14 @@ impl Storage {
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(handles)
+            Ok(keynames)
         })
         .await?
     }
 
-    /// Count total handles
-    /// Count handles matching optional search and filter.
-    pub async fn handle_count_filtered(
+    /// Count total keynames
+    /// Count keynames matching optional search and filter.
+    pub async fn keyname_count_filtered(
         &self,
         search: Option<String>,
         filter: Option<String>,
@@ -663,7 +663,7 @@ impl Storage {
         let conn = self.conn.clone();
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
-            let (where_clause, params) = build_handle_filter(&search, &filter);
+            let (where_clause, params) = build_keyname_filter(&search, &filter);
             let sql = format!("SELECT COUNT(*) FROM handles{}", where_clause);
             let count: i64 = conn.query_row(&sql, params_from_iter(params.iter().map(|s| s as &dyn rusqlite::types::ToSql)), |row| row.get(0))?;
             Ok(count as usize)
@@ -671,18 +671,18 @@ impl Storage {
         .await?
     }
 
-    /// List handles with pagination, search, and filter, ordered by most recent first.
-    pub async fn list_handles_filtered(
+    /// List keynames with pagination, search, and filter, ordered by most recent first.
+    pub async fn list_keynames_filtered(
         &self,
         offset: usize,
         limit: usize,
         search: Option<String>,
         filter: Option<String>,
-    ) -> anyhow::Result<Vec<Handle>> {
+    ) -> anyhow::Result<Vec<Keyname>> {
         let conn = self.conn.clone();
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
-            let (where_clause, mut params) = build_handle_filter(&search, &filter);
+            let (where_clause, mut params) = build_keyname_filter(&search, &filter);
             let sql = format!(
                 "SELECT id, name, script_pubkey, commitment_root, commitment_idx, publish_status, published_temp_at_tip, parked, dev_private_key FROM handles{} ORDER BY id DESC LIMIT ? OFFSET ?",
                 where_clause
@@ -690,9 +690,9 @@ impl Storage {
             params.push(limit.to_string());
             params.push(offset.to_string());
             let mut stmt = conn.prepare(&sql)?;
-            let handles = stmt
+            let keynames = stmt
                 .query_map(params_from_iter(params.iter().map(|s| s as &dyn rusqlite::types::ToSql)), |row| {
-                    Ok(Handle {
+                    Ok(Keyname {
                         id: row.get(0)?,
                         name: row.get(1)?,
                         script_pubkey: row.get(2)?,
@@ -705,21 +705,21 @@ impl Storage {
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(handles)
+            Ok(keynames)
         })
         .await?
     }
 
-    /// List staged handles eligible for commit (not parked)
-    pub async fn list_staged_handles(&self) -> anyhow::Result<Vec<Handle>> {
+    /// List staged keynames eligible for commit (not parked)
+    pub async fn list_staged_keynames(&self) -> anyhow::Result<Vec<Keyname>> {
         let conn = self.conn.clone();
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
             let mut stmt = conn
                 .prepare("SELECT id, name, script_pubkey, commitment_root, commitment_idx, publish_status, published_temp_at_tip, parked, dev_private_key FROM handles WHERE commitment_root IS NULL AND parked = 0 ORDER BY id ASC")?;
-            let handles = stmt
+            let keynames = stmt
                 .query_map([], |row| {
-                    Ok(Handle {
+                    Ok(Keyname {
                         id: row.get(0)?,
                         name: row.get(1)?,
                         script_pubkey: row.get(2)?,
@@ -732,13 +732,13 @@ impl Storage {
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(handles)
+            Ok(keynames)
         })
         .await?
     }
 
-    /// Commit unparked staged handles by setting their commitment_root and commitment_idx
-    pub async fn commit_staged_handles(&self, root: &str, idx: usize) -> anyhow::Result<usize> {
+    /// Commit unparked staged keynames by setting their commitment_root and commitment_idx
+    pub async fn commit_staged_keynames(&self, root: &str, idx: usize) -> anyhow::Result<usize> {
         let conn = self.conn.clone();
         let root = root.to_string();
         spawn_blocking(move || {
@@ -752,7 +752,7 @@ impl Storage {
         .await?
     }
 
-    /// Count staged handles eligible for commit (not parked)
+    /// Count staged keynames eligible for commit (not parked)
     pub async fn staged_count(&self) -> anyhow::Result<usize> {
         let conn = self.conn.clone();
         spawn_blocking(move || {
@@ -767,7 +767,7 @@ impl Storage {
         .await?
     }
 
-    /// Count parked handles
+    /// Count parked keynames
     pub async fn parked_count(&self) -> anyhow::Result<usize> {
         let conn = self.conn.clone();
         spawn_blocking(move || {
@@ -782,8 +782,8 @@ impl Storage {
         .await?
     }
 
-    /// Count committed handles (commitment_root IS NOT NULL)
-    pub async fn committed_handle_count(&self) -> anyhow::Result<usize> {
+    /// Count committed keynames (commitment_root IS NOT NULL)
+    pub async fn committed_keyname_count(&self) -> anyhow::Result<usize> {
         let conn = self.conn.clone();
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
@@ -797,7 +797,7 @@ impl Storage {
         .await?
     }
 
-    pub async fn get_handle_spk(&self, name: &str) -> anyhow::Result<Option<ScriptBuf>> {
+    pub async fn get_keyname_spk(&self, name: &str) -> anyhow::Result<Option<ScriptBuf>> {
         let conn = self.conn.clone();
         let name = name.to_string();
         spawn_blocking(move || {
@@ -814,7 +814,7 @@ impl Storage {
             .await?
     }
 
-    /// Check if a handle is staged (exists with NULL commitment_root)
+    /// Check if a keyname is staged (exists with NULL commitment_root)
     pub async fn is_staged(&self, name: &str) -> anyhow::Result<Option<Vec<u8>>> {
         let conn = self.conn.clone();
         let name = name.to_string();
@@ -832,8 +832,8 @@ impl Storage {
         .await?
     }
 
-    /// List handles by commitment root
-    pub async fn list_handles_by_commitment(&self, root: &str) -> anyhow::Result<Vec<Handle>> {
+    /// List keynames by commitment root
+    pub async fn list_keynames_by_commitment(&self, root: &str) -> anyhow::Result<Vec<Keyname>> {
         let conn = self.conn.clone();
         let root = root.to_string();
         spawn_blocking(move || {
@@ -841,9 +841,9 @@ impl Storage {
             let mut stmt = conn.prepare(
                 "SELECT id, name, script_pubkey, commitment_root, commitment_idx, publish_status, published_temp_at_tip, parked, dev_private_key FROM handles WHERE commitment_root = ? ORDER BY name ASC",
             )?;
-            let handles = stmt
+            let keynames = stmt
                 .query_map(params![root], |row| {
-                    Ok(Handle {
+                    Ok(Keyname {
                         id: row.get(0)?,
                         name: row.get(1)?,
                         script_pubkey: row.get(2)?,
@@ -856,17 +856,17 @@ impl Storage {
                     })
                 })?
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok(handles)
+            Ok(keynames)
         })
         .await?
     }
 
     // Park / Unpark
 
-    /// Set parked status for handles by name (only affects staged handles)
-    /// Park or unpark staged handles.
-    /// If `names` is non-empty, parks those specific handles.
-    /// Otherwise uses `search`/`filter` to match handles in bulk.
+    /// Set parked status for keynames by name (only affects staged keynames)
+    /// Park or unpark staged keynames.
+    /// If `names` is non-empty, parks those specific keynames.
+    /// Otherwise uses `search`/`filter` to match keynames in bulk.
     pub async fn set_parked(
         &self,
         names: &[String],
@@ -889,7 +889,7 @@ impl Storage {
                 }
                 Ok(count)
             } else {
-                let (where_clause, filter_params) = build_handle_filter(&search, &filter);
+                let (where_clause, filter_params) = build_keyname_filter(&search, &filter);
                 let sql = if where_clause.is_empty() {
                     "UPDATE handles SET parked = ? WHERE commitment_root IS NULL".to_string()
                 } else {
@@ -911,8 +911,8 @@ impl Storage {
         .await?
     }
 
-    /// Remove staged handles (not committed)
-    pub async fn remove_staged_handles(
+    /// Remove staged keynames (not committed)
+    pub async fn remove_staged_keynames(
         &self,
         names: &[String],
         search: Option<String>,
@@ -932,7 +932,7 @@ impl Storage {
                 }
                 Ok(count)
             } else {
-                let (where_clause, filter_params) = build_handle_filter(&search, &filter);
+                let (where_clause, filter_params) = build_keyname_filter(&search, &filter);
                 let sql = if where_clause.is_empty() {
                     "DELETE FROM handles WHERE commitment_root IS NULL".to_string()
                 } else {
@@ -955,7 +955,7 @@ impl Storage {
 
     // Rollback
 
-    /// Delete the last commitment and unstage its handles.
+    /// Delete the last commitment and unstage its keynames.
     /// Fails if the commitment has already been broadcast.
     /// Call this AFTER rolling back spacedb.
     pub async fn rollback_last_commitment(&self) -> anyhow::Result<()> {
@@ -972,7 +972,7 @@ impl Storage {
                 return Err(anyhow!("cannot rollback: commitment already broadcast"));
             }
 
-            // Unstage handles: clear commitment fields but preserve publish status
+            // Unstage keynames: clear commitment fields but preserve publish status
             // (temp certs are still valid since nothing changed on-chain)
             conn.execute(
                 "UPDATE handles SET commitment_root = NULL, commitment_idx = NULL \
@@ -1020,8 +1020,8 @@ impl Storage {
 
     // Publishing
 
-    /// Select handles for publishing based on the given selector.
-    /// How many handles still need certificates.
+    /// Select keynames for publishing based on the given selector.
+    /// How many keynames still need certificates.
     ///
     /// Counted in SQL. The pipeline reports this on every poll, and loading
     /// every row just to call `.len()` made that cost grow with the backlog.
@@ -1041,13 +1041,13 @@ impl Storage {
         .await?
     }
 
-    pub async fn select_handles(&self, selector: HandleSelector) -> anyhow::Result<Vec<Handle>> {
+    pub async fn select_keynames(&self, selector: KeynameSelector) -> anyhow::Result<Vec<Keyname>> {
         let conn = self.conn.clone();
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
             let cols = "id, name, script_pubkey, commitment_root, commitment_idx, publish_status, published_temp_at_tip, parked, dev_private_key";
-            let map_row = |row: &rusqlite::Row| -> rusqlite::Result<Handle> {
-                Ok(Handle {
+            let map_row = |row: &rusqlite::Row| -> rusqlite::Result<Keyname> {
+                Ok(Keyname {
                     id: row.get(0)?,
                     name: row.get(1)?,
                     script_pubkey: row.get(2)?,
@@ -1060,7 +1060,7 @@ impl Storage {
                 })
             };
             match selector {
-                HandleSelector::Unpublished(confirmed_idx, limit) => {
+                KeynameSelector::Unpublished(confirmed_idx, limit) => {
                     // Bounded in SQL. Callers publish a batch at a time, so
                     // materialising the whole backlog to take the first N made
                     // each cycle proportional to work already queued — slower
@@ -1074,12 +1074,12 @@ impl Storage {
                     // SQLite treats a negative LIMIT as unbounded.
                     let limit_param = limit.map(|v| v as i64).unwrap_or(-1);
                     let mut stmt = conn.prepare(&sql)?;
-                    let result: Vec<Handle> = stmt
+                    let result: Vec<Keyname> = stmt
                         .query_map(params![idx_param, limit_param], map_row)?
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok(result)
                 }
-                HandleSelector::ByName(names) => {
+                KeynameSelector::ByName(names) => {
                     if names.is_empty() {
                         return Ok(Vec::new());
                     }
@@ -1089,7 +1089,7 @@ impl Storage {
                         cols, placeholders
                     );
                     let mut stmt = conn.prepare(&sql)?;
-                    let result: Vec<Handle> = stmt.query_map(params_from_iter(names.iter()), map_row)?.collect::<Result<Vec<_>, _>>()?;
+                    let result: Vec<Keyname> = stmt.query_map(params_from_iter(names.iter()), map_row)?.collect::<Result<Vec<_>, _>>()?;
                     Ok(result)
                 }
             }
@@ -1097,9 +1097,9 @@ impl Storage {
         .await?
     }
 
-    /// Mark handles as published with a given status ('temp' or 'final').
+    /// Mark keynames as published with a given status ('temp' or 'final').
     /// When status is 'temp', `tip` should be the current on-chain root hex.
-    pub async fn mark_handles_published(
+    pub async fn mark_keynames_published(
         &self,
         names: &[String],
         status: &str,
@@ -1122,7 +1122,7 @@ impl Storage {
         .await?
     }
 
-    /// Reset publish_status to NULL for temp-published handles whose cert
+    /// Reset publish_status to NULL for temp-published keynames whose cert
     /// was issued against a different on-chain tip (stale chain proof).
     pub async fn reset_stale_temp_certs(&self, current_tip: Option<&str>) -> anyhow::Result<usize> {
         let conn = self.conn.clone();
@@ -1266,8 +1266,8 @@ impl Storage {
     }
 }
 
-/// Build a WHERE clause and params for handle search/filter queries.
-fn build_handle_filter(search: &Option<String>, filter: &Option<String>) -> (String, Vec<String>) {
+/// Build a WHERE clause and params for keyname search/filter queries.
+fn build_keyname_filter(search: &Option<String>, filter: &Option<String>) -> (String, Vec<String>) {
     let mut conditions = Vec::new();
     let mut params = Vec::new();
 

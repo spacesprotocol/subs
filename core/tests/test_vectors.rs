@@ -25,7 +25,7 @@ use spaces_protocol::sname::SName;
 use spaces_testutil::TestRig;
 use spaces_wallet::Subject;
 use spaces_wallet::export::WalletExport;
-use subs_core::{HandleRequest, Operator};
+use subs_core::{KeynameRequest, Operator};
 use tempfile::TempDir;
 
 const ALICE: &str = "wallet_99";
@@ -57,7 +57,8 @@ pub struct RootCertScenario {
 
 #[derive(Serialize, Deserialize)]
 pub struct LeafCertInfo {
-    pub handle: String,
+    #[serde(rename = "handle")]
+    pub keyname: String,
     #[serde(with = "cert_serde")]
     pub cert: Certificate,
     pub is_temporary: bool,
@@ -119,12 +120,12 @@ impl<'a> TestContext<'a> {
         delegate_space(self.rig, ALICE, &self.space_name).await;
     }
 
-    fn handle(&self, name: &str) -> String {
+    fn keyname(&self, name: &str) -> String {
         format!("{}{}", name, self.space_name)
     }
 
-    fn request(&self, name: &str, spk: &[u8]) -> HandleRequest {
-        make_request(&self.handle(name), spk)
+    fn request(&self, name: &str, spk: &[u8]) -> KeynameRequest {
+        make_request(&self.keyname(name), spk)
     }
 }
 
@@ -183,9 +184,9 @@ async fn mine_and_sync(rig: &TestRig, blocks: usize) {
     sync_all(rig).await;
 }
 
-fn make_request(handle: &str, spk: &[u8]) -> HandleRequest {
-    HandleRequest {
-        handle: test_sname(handle),
+fn make_request(keyname: &str, spk: &[u8]) -> KeynameRequest {
+    KeynameRequest {
+        keyname: test_sname(keyname),
         script_pubkey: hex::encode(spk),
         dev_private_key: None,
     }
@@ -212,12 +213,12 @@ async fn generate_vectors(rig: &TestRig, temp_dir: &TempDir) -> TestVectors {
     ]).await.expect("add_requests");
 
     // Issue certs BEFORE any commit - these are temporary with no exclusion proof
-    let handle_a = test_sname(&ctx.handle("alice"));
-    let (root_no_commit, leaf_a) = ctx.operator.issue_cert(&handle_a).await.expect("issue cert");
+    let keyname_a = test_sname(&ctx.keyname("alice"));
+    let (root_no_commit, leaf_a) = ctx.operator.issue_cert(&keyname_a).await.expect("issue cert");
     let leaf_a = leaf_a.expect("leaf cert");
 
-    let handle_b = test_sname(&ctx.handle("bob"));
-    let (_, leaf_b) = ctx.operator.issue_cert(&handle_b).await.expect("issue cert");
+    let keyname_b = test_sname(&ctx.keyname("bob"));
+    let (_, leaf_b) = ctx.operator.issue_cert(&keyname_b).await.expect("issue cert");
     let leaf_b = leaf_b.expect("leaf cert");
 
     scenarios.push(RootCertScenario {
@@ -226,14 +227,14 @@ async fn generate_vectors(rig: &TestRig, temp_dir: &TempDir) -> TestVectors {
         root_cert: root_no_commit,
         leaves: vec![
             LeafCertInfo {
-                handle: ctx.handle("alice"),
+                keyname: ctx.keyname("alice"),
                 cert: leaf_a,
                 is_temporary: true,
                 has_exclusion_proof: false,
                 expected_sovereignty: "dependent".to_string(),
             },
             LeafCertInfo {
-                handle: ctx.handle("bob"),
+                keyname: ctx.keyname("bob"),
                 cert: leaf_b,
                 is_temporary: true,
                 has_exclusion_proof: false,
@@ -257,19 +258,19 @@ async fn generate_vectors(rig: &TestRig, temp_dir: &TempDir) -> TestVectors {
     mine_and_sync(rig, 36).await;
 
     // Issue certs - these should have pending sovereignty
-    let (root_pending, leaf_pending_a) = ctx.operator.issue_cert(&handle_a).await.expect("issue cert");
+    let (root_pending, leaf_pending_a) = ctx.operator.issue_cert(&keyname_a).await.expect("issue cert");
     let leaf_pending_a = leaf_pending_a.expect("leaf cert");
 
-    let (_, leaf_pending_b) = ctx.operator.issue_cert(&handle_b).await.expect("issue cert");
+    let (_, leaf_pending_b) = ctx.operator.issue_cert(&keyname_b).await.expect("issue cert");
     let leaf_pending_b = leaf_pending_b.expect("leaf cert");
 
-    // Also add a NEW staged handle to get temporary cert WITH exclusion proof
+    // Also add a NEW staged keyname to get temporary cert WITH exclusion proof
     ctx.operator.add_requests(vec![
         ctx.request("carol", &[0x10; 33]),
     ]).await.expect("add staged request");
 
-    let staged_handle = test_sname(&ctx.handle("carol"));
-    let (_, staged_leaf) = ctx.operator.issue_cert(&staged_handle).await.expect("issue staged cert");
+    let staged_keyname = test_sname(&ctx.keyname("carol"));
+    let (_, staged_leaf) = ctx.operator.issue_cert(&staged_keyname).await.expect("issue staged cert");
     let staged_leaf = staged_leaf.expect("staged leaf cert");
 
     scenarios.push(RootCertScenario {
@@ -278,21 +279,21 @@ async fn generate_vectors(rig: &TestRig, temp_dir: &TempDir) -> TestVectors {
         root_cert: root_pending,
         leaves: vec![
             LeafCertInfo {
-                handle: ctx.handle("alice"),
+                keyname: ctx.keyname("alice"),
                 cert: leaf_pending_a,
                 is_temporary: false,
                 has_exclusion_proof: false,
                 expected_sovereignty: "pending".to_string(), // committed, not finalized
             },
             LeafCertInfo {
-                handle: ctx.handle("bob"),
+                keyname: ctx.keyname("bob"),
                 cert: leaf_pending_b,
                 is_temporary: false,
                 has_exclusion_proof: false,
                 expected_sovereignty: "pending".to_string(), // committed, not finalized
             },
             LeafCertInfo {
-                handle: ctx.handle("carol"),
+                keyname: ctx.keyname("carol"),
                 cert: staged_leaf,
                 is_temporary: true,
                 has_exclusion_proof: true,
@@ -314,19 +315,19 @@ async fn generate_vectors(rig: &TestRig, temp_dir: &TempDir) -> TestVectors {
     mine_and_sync(rig, FINALITY_BLOCKS - 10 + 5).await; // ~149 blocks total
 
     // Issue certs - these should have sovereign state
-    let (root_finalized, leaf_sov_a) = ctx.operator.issue_cert(&handle_a).await.expect("issue cert");
+    let (root_finalized, leaf_sov_a) = ctx.operator.issue_cert(&keyname_a).await.expect("issue cert");
     let leaf_sov_a = leaf_sov_a.expect("leaf cert");
 
-    let (_, leaf_sov_b) = ctx.operator.issue_cert(&handle_b).await.expect("issue cert");
+    let (_, leaf_sov_b) = ctx.operator.issue_cert(&keyname_b).await.expect("issue cert");
     let leaf_sov_b = leaf_sov_b.expect("leaf cert");
 
-    // Stage another handle for temporary cert with exclusion
+    // Stage another keyname for temporary cert with exclusion
     ctx.operator.add_requests(vec![
         ctx.request("dave", &[0x20; 33]),
     ]).await.expect("add staged request");
 
-    let staged_fin_handle = test_sname(&ctx.handle("dave"));
-    let (_, staged_fin_leaf) = ctx.operator.issue_cert(&staged_fin_handle).await.expect("issue staged cert");
+    let staged_fin_keyname = test_sname(&ctx.keyname("dave"));
+    let (_, staged_fin_leaf) = ctx.operator.issue_cert(&staged_fin_keyname).await.expect("issue staged cert");
     let staged_fin_leaf = staged_fin_leaf.expect("staged leaf cert");
 
     scenarios.push(RootCertScenario {
@@ -335,21 +336,21 @@ async fn generate_vectors(rig: &TestRig, temp_dir: &TempDir) -> TestVectors {
         root_cert: root_finalized,
         leaves: vec![
             LeafCertInfo {
-                handle: ctx.handle("alice"),
+                keyname: ctx.keyname("alice"),
                 cert: leaf_sov_a,
                 is_temporary: false,
                 has_exclusion_proof: false,
                 expected_sovereignty: "sovereign".to_string(), // committed, finalized
             },
             LeafCertInfo {
-                handle: ctx.handle("bob"),
+                keyname: ctx.keyname("bob"),
                 cert: leaf_sov_b,
                 is_temporary: false,
                 has_exclusion_proof: false,
                 expected_sovereignty: "sovereign".to_string(), // committed, finalized
             },
             LeafCertInfo {
-                handle: ctx.handle("dave"),
+                keyname: ctx.keyname("dave"),
                 cert: staged_fin_leaf,
                 is_temporary: true,
                 has_exclusion_proof: true,
@@ -371,19 +372,19 @@ async fn generate_vectors(rig: &TestRig, temp_dir: &TempDir) -> TestVectors {
     mine_and_sync(rig, PERMANENCE_BLOCKS - FINALITY_BLOCKS - 5 + 10).await; // ~298 blocks total
 
     // Issue certs - these should be sovereign AND permanent
-    let (root_permanent, leaf_perm_a) = ctx.operator.issue_cert(&handle_a).await.expect("issue cert");
+    let (root_permanent, leaf_perm_a) = ctx.operator.issue_cert(&keyname_a).await.expect("issue cert");
     let leaf_perm_a = leaf_perm_a.expect("leaf cert");
 
-    let (_, leaf_perm_b) = ctx.operator.issue_cert(&handle_b).await.expect("issue cert");
+    let (_, leaf_perm_b) = ctx.operator.issue_cert(&keyname_b).await.expect("issue cert");
     let leaf_perm_b = leaf_perm_b.expect("leaf cert");
 
-    // Stage another handle for temporary cert with exclusion
+    // Stage another keyname for temporary cert with exclusion
     ctx.operator.add_requests(vec![
         ctx.request("eve", &[0x30; 33]),
     ]).await.expect("add staged request");
 
-    let staged_perm_handle = test_sname(&ctx.handle("eve"));
-    let (_, staged_perm_leaf) = ctx.operator.issue_cert(&staged_perm_handle).await.expect("issue staged cert");
+    let staged_perm_keyname = test_sname(&ctx.keyname("eve"));
+    let (_, staged_perm_leaf) = ctx.operator.issue_cert(&staged_perm_keyname).await.expect("issue staged cert");
     let staged_perm_leaf = staged_perm_leaf.expect("staged leaf cert");
 
     scenarios.push(RootCertScenario {
@@ -392,21 +393,21 @@ async fn generate_vectors(rig: &TestRig, temp_dir: &TempDir) -> TestVectors {
         root_cert: root_permanent,
         leaves: vec![
             LeafCertInfo {
-                handle: ctx.handle("alice"),
+                keyname: ctx.keyname("alice"),
                 cert: leaf_perm_a,
                 is_temporary: false,
                 has_exclusion_proof: false,
                 expected_sovereignty: "sovereign".to_string(), // committed, permanent
             },
             LeafCertInfo {
-                handle: ctx.handle("bob"),
+                keyname: ctx.keyname("bob"),
                 cert: leaf_perm_b,
                 is_temporary: false,
                 has_exclusion_proof: false,
                 expected_sovereignty: "sovereign".to_string(), // committed, permanent
             },
             LeafCertInfo {
-                handle: ctx.handle("eve"),
+                keyname: ctx.keyname("eve"),
                 cert: staged_perm_leaf,
                 is_temporary: true,
                 has_exclusion_proof: true,
@@ -422,19 +423,19 @@ async fn generate_vectors(rig: &TestRig, temp_dir: &TempDir) -> TestVectors {
     // No more mining after this - these temp certs are valid with final anchors
     println!("Generating scenario 5: Temporary certs at current tip...");
 
-    // Stage new handles at the current tip (after all mining is done)
+    // Stage new keynames at the current tip (after all mining is done)
     ctx.operator.add_requests(vec![
         ctx.request("tip1", &[0x40; 33]),
         ctx.request("tip2", &[0x41; 33]),
     ]).await.expect("add tip requests");
 
-    let tip1_handle = test_sname(&ctx.handle("tip1"));
-    let tip2_handle = test_sname(&ctx.handle("tip2"));
+    let tip1_keyname = test_sname(&ctx.keyname("tip1"));
+    let tip2_keyname = test_sname(&ctx.keyname("tip2"));
 
-    let (root_tip, tip1_leaf) = ctx.operator.issue_cert(&tip1_handle).await.expect("issue tip1 cert");
+    let (root_tip, tip1_leaf) = ctx.operator.issue_cert(&tip1_keyname).await.expect("issue tip1 cert");
     let tip1_leaf = tip1_leaf.expect("tip1 leaf cert");
 
-    let (_, tip2_leaf) = ctx.operator.issue_cert(&tip2_handle).await.expect("issue tip2 cert");
+    let (_, tip2_leaf) = ctx.operator.issue_cert(&tip2_keyname).await.expect("issue tip2 cert");
     let tip2_leaf = tip2_leaf.expect("tip2 leaf cert");
 
     scenarios.push(RootCertScenario {
@@ -443,14 +444,14 @@ async fn generate_vectors(rig: &TestRig, temp_dir: &TempDir) -> TestVectors {
         root_cert: root_tip,
         leaves: vec![
             LeafCertInfo {
-                handle: ctx.handle("tip1"),
+                keyname: ctx.keyname("tip1"),
                 cert: tip1_leaf,
                 is_temporary: true,
                 has_exclusion_proof: true,
                 expected_sovereignty: "dependent".to_string(),
             },
             LeafCertInfo {
-                handle: ctx.handle("tip2"),
+                keyname: ctx.keyname("tip2"),
                 cert: tip2_leaf,
                 is_temporary: true,
                 has_exclusion_proof: true,
@@ -497,7 +498,7 @@ fn save_vectors(vectors: &TestVectors, output_dir: &PathBuf) {
 
         // Leaf certs
         for leaf in &scenario.leaves {
-            let leaf_name = leaf.handle.split('@').next().unwrap_or(&leaf.handle);
+            let leaf_name = leaf.keyname.split('@').next().unwrap_or(&leaf.keyname);
             let leaf_path = scenario_dir.join(format!("{}.borsh", leaf_name));
             let leaf_bytes = borsh::to_vec(&leaf.cert).expect("serialize leaf cert");
             std::fs::write(&leaf_path, &leaf_bytes).expect("write leaf cert");
@@ -512,7 +513,7 @@ fn save_vectors(vectors: &TestVectors, output_dir: &PathBuf) {
             "is_finalized": scenario.is_finalized,
             "is_permanent": scenario.is_permanent,
             "leaves": scenario.leaves.iter().map(|l| serde_json::json!({
-                "handle": l.handle,
+                "handle": l.keyname,
                 "is_temporary": l.is_temporary,
                 "has_exclusion_proof": l.has_exclusion_proof,
                 "expected_sovereignty": l.expected_sovereignty,
