@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS chain (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     space BLOB,
     tip_receipt_id INTEGER,
-    tip_receipt_groth16_id INTEGER
+    tip_receipt_groth16_id INTEGER,
+    root_republish INTEGER NOT NULL DEFAULT 0 -- 1 = relays still hold a root certificate with a superseded proof
 );
 
 CREATE TABLE IF NOT EXISTS commitments (
@@ -33,7 +34,9 @@ CREATE TABLE IF NOT EXISTS commitments (
 CREATE TABLE IF NOT EXISTS receipts (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     kind TEXT NOT NULL,
-    data BLOB NOT NULL
+    data BLOB NOT NULL,
+    circuit TEXT,                    -- circuit tag the receipt was last checked against (NULL = never)
+    stale INTEGER NOT NULL DEFAULT 0 -- 1 = failed verification under `circuit`
 );
 
 CREATE TABLE IF NOT EXISTS handles (
@@ -50,6 +53,46 @@ CREATE TABLE IF NOT EXISTS handles (
 
 INSERT OR IGNORE INTO chain (id) VALUES (1);
 "#;
+
+/// Commitments as the rest of the code should see them: a pointer to a stale
+/// receipt reads as NULL, exactly like a proof that was never made.
+///
+/// A receipt goes stale when the circuit or the proof system changes under it
+/// (see `LocalSpace::reconcile_receipts`). Masking here, rather than at each
+/// call site, means everything that asks "is this proved?" — the proving
+/// queue, the pipeline, the commit and broadcast guards, certificate issuance
+/// — re-proves or refuses without knowing why.
+const VIEWS: &str = r#"
+DROP VIEW IF EXISTS live_commitments;
+CREATE VIEW live_commitments AS
+SELECT c.id, c.idx, c.prev_root, c.root, c.zk_batch, c.exclusion_merkle_proof,
+       (SELECT r.id FROM receipts r WHERE r.id = c.step_receipt_id AND r.stale = 0) AS step_receipt_id,
+       (SELECT r.id FROM receipts r WHERE r.id = c.aggregate_receipt_id AND r.stale = 0) AS aggregate_receipt_id,
+       (SELECT r.id FROM receipts r WHERE r.id = c.aggregate_groth16_id AND r.stale = 0) AS aggregate_groth16_id,
+       c.commit_txid, c.published_at, c.estimate
+FROM commitments c;
+"#;
+
+/// Bring a database created by an older build up to `SCHEMA`.
+fn migrate(conn: &Connection) -> anyhow::Result<()> {
+    let has_circuit = conn
+        .prepare("SELECT 1 FROM pragma_table_info('receipts') WHERE name = 'circuit'")?
+        .exists([])?;
+    if !has_circuit {
+        conn.execute_batch(
+            "ALTER TABLE receipts ADD COLUMN circuit TEXT;
+             ALTER TABLE receipts ADD COLUMN stale INTEGER NOT NULL DEFAULT 0;",
+        )?;
+    }
+    let has_republish = conn
+        .prepare("SELECT 1 FROM pragma_table_info('chain') WHERE name = 'root_republish'")?
+        .exists([])?;
+    if !has_republish {
+        conn.execute_batch("ALTER TABLE chain ADD COLUMN root_republish INTEGER NOT NULL DEFAULT 0;")?;
+    }
+    conn.execute_batch(VIEWS)?;
+    Ok(())
+}
 
 #[derive(Debug, Clone)]
 pub struct Commitment {
@@ -119,12 +162,14 @@ impl Storage {
     fn open_sync(path: &Path) -> anyhow::Result<Self> {
         let conn = Connection::open(path)?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
 
     fn in_memory_sync() -> anyhow::Result<Self> {
         let conn = Connection::open_in_memory()?;
         conn.execute_batch(SCHEMA)?;
+        migrate(&conn)?;
         Ok(Self { conn: Arc::new(Mutex::new(conn)) })
     }
 
@@ -143,6 +188,34 @@ impl Storage {
                 )),
                 None => Ok(None),
             }
+        })
+        .await?
+    }
+
+    /// Whether the root certificate has to be sent to the relays again
+    /// because the proof they hold for it has been superseded.
+    pub async fn root_republish(&self) -> anyhow::Result<bool> {
+        let conn = self.conn.clone();
+        spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            Ok(conn.query_row(
+                "SELECT root_republish FROM chain WHERE id = 1",
+                [],
+                |row| row.get(0),
+            )?)
+        })
+        .await?
+    }
+
+    pub async fn set_root_republish(&self, needed: bool) -> anyhow::Result<()> {
+        let conn = self.conn.clone();
+        spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            conn.execute(
+                "UPDATE chain SET root_republish = ? WHERE id = 1",
+                params![needed],
+            )?;
+            Ok(())
         })
         .await?
     }
@@ -166,7 +239,8 @@ impl Storage {
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
             Ok(conn.query_row(
-                "SELECT tip_receipt_id FROM chain WHERE id = 1",
+                "SELECT (SELECT r.id FROM receipts r WHERE r.id = tip_receipt_id AND r.stale = 0)
+                 FROM chain WHERE id = 1",
                 [],
                 |row| row.get(0),
             )?)
@@ -192,7 +266,8 @@ impl Storage {
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
             Ok(conn.query_row(
-                "SELECT tip_receipt_groth16_id FROM chain WHERE id = 1",
+                "SELECT (SELECT r.id FROM receipts r WHERE r.id = tip_receipt_groth16_id AND r.stale = 0)
+                 FROM chain WHERE id = 1",
                 [],
                 |row| row.get(0),
             )?)
@@ -235,7 +310,7 @@ impl Storage {
                     "SELECT id, idx, prev_root, root, zk_batch, exclusion_merkle_proof,
                             step_receipt_id, aggregate_receipt_id, aggregate_groth16_id,
                             commit_txid, published_at, estimate
-                     FROM commitments WHERE idx = ?",
+                     FROM live_commitments WHERE idx = ?",
                     params![idx as i64],
                     |row| {
                         Ok(Commitment {
@@ -269,7 +344,7 @@ impl Storage {
                     "SELECT id, idx, prev_root, root, zk_batch, exclusion_merkle_proof,
                             step_receipt_id, aggregate_receipt_id, aggregate_groth16_id,
                             commit_txid, published_at, estimate
-                     FROM commitments ORDER BY idx DESC LIMIT 1",
+                     FROM live_commitments ORDER BY idx DESC LIMIT 1",
                     [],
                     |row| {
                         Ok(Commitment {
@@ -304,7 +379,7 @@ impl Storage {
                     "SELECT id, idx, prev_root, root, zk_batch, exclusion_merkle_proof,
                             step_receipt_id, aggregate_receipt_id, aggregate_groth16_id,
                             commit_txid, published_at, estimate
-                     FROM commitments WHERE root = ?",
+                     FROM live_commitments WHERE root = ?",
                     params![root],
                     |row| {
                         Ok(Commitment {
@@ -337,7 +412,7 @@ impl Storage {
                 "SELECT id, idx, prev_root, root, zk_batch, exclusion_merkle_proof,
                         step_receipt_id, aggregate_receipt_id, aggregate_groth16_id,
                         commit_txid, published_at, estimate
-                 FROM commitments ORDER BY idx ASC",
+                 FROM live_commitments ORDER BY idx ASC",
             )?;
             let commitments = stmt
                 .query_map([], |row| {
@@ -403,6 +478,13 @@ impl Storage {
         let conn = self.conn.clone();
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
+            // A stale receipt being replaced is dead weight: it no longer
+            // verifies and nothing else points at it.
+            conn.execute(
+                "DELETE FROM receipts WHERE stale = 1 AND id != ?1 AND id =
+                    (SELECT step_receipt_id FROM commitments WHERE id = ?2)",
+                params![receipt_id, commitment_id],
+            )?;
             conn.execute(
                 "UPDATE commitments SET step_receipt_id = ? WHERE id = ?",
                 params![receipt_id, commitment_id],
@@ -444,6 +526,11 @@ impl Storage {
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
             conn.execute(
+                "DELETE FROM receipts WHERE stale = 1 AND id != ?1 AND id =
+                    (SELECT aggregate_receipt_id FROM commitments WHERE id = ?2)",
+                params![receipt_id, commitment_id],
+            )?;
+            conn.execute(
                 "UPDATE commitments SET aggregate_receipt_id = ? WHERE id = ?",
                 params![receipt_id, commitment_id],
             )?;
@@ -460,6 +547,11 @@ impl Storage {
         let conn = self.conn.clone();
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
+            conn.execute(
+                "DELETE FROM receipts WHERE stale = 1 AND id != ?1 AND id =
+                    (SELECT aggregate_groth16_id FROM commitments WHERE id = ?2)",
+                params![receipt_id, commitment_id],
+            )?;
             conn.execute(
                 "UPDATE commitments SET aggregate_groth16_id = ? WHERE id = ?",
                 params![receipt_id, commitment_id],
@@ -1076,17 +1168,85 @@ impl Storage {
 
     // Receipts
 
-    pub async fn store_receipt(&self, kind: &str, data: &[u8]) -> anyhow::Result<i64> {
+    /// Store a receipt the caller has just verified. `circuit` is the tag of
+    /// the circuit it verified under, so it is not re-checked until that
+    /// changes.
+    pub async fn store_receipt(&self, kind: &str, data: &[u8], circuit: &str) -> anyhow::Result<i64> {
         let conn = self.conn.clone();
         let kind = kind.to_string();
         let data = data.to_vec();
+        let circuit = circuit.to_string();
         spawn_blocking(move || {
             let conn = conn.lock().unwrap();
             conn.execute(
-                "INSERT INTO receipts (kind, data) VALUES (?, ?)",
-                params![kind, data],
+                "INSERT INTO receipts (kind, data, circuit) VALUES (?, ?, ?)",
+                params![kind, data, circuit],
             )?;
             Ok(conn.last_insert_rowid())
+        })
+        .await?
+    }
+
+    /// Receipts not yet checked against the current circuits, as (id, kind).
+    ///
+    /// Step receipts are compared with `step_circuit`; fold and groth16
+    /// receipts both attest to the fold circuit. Receipts already found stale
+    /// under the current tag are not returned again.
+    pub async fn unchecked_receipts(
+        &self,
+        step_circuit: &str,
+        fold_circuit: &str,
+    ) -> anyhow::Result<Vec<(i64, String)>> {
+        let conn = self.conn.clone();
+        let step_circuit = step_circuit.to_string();
+        let fold_circuit = fold_circuit.to_string();
+        spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            let mut stmt = conn.prepare(
+                "SELECT id, kind FROM receipts
+                 WHERE circuit IS NULL
+                    OR circuit != CASE kind WHEN 'step' THEN ?1 ELSE ?2 END
+                 ORDER BY id ASC",
+            )?;
+            let rows = stmt
+                .query_map(params![step_circuit, fold_circuit], |row| {
+                    Ok((row.get(0)?, row.get(1)?))
+                })?
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(rows)
+        })
+        .await?
+    }
+
+    /// Record the outcome of checking a receipt against `circuit`.
+    pub async fn set_receipt_checked(&self, id: i64, circuit: &str, stale: bool) -> anyhow::Result<()> {
+        let conn = self.conn.clone();
+        let circuit = circuit.to_string();
+        spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            conn.execute(
+                "UPDATE receipts SET circuit = ?, stale = ? WHERE id = ?",
+                params![circuit, stale, id],
+            )?;
+            Ok(())
+        })
+        .await?
+    }
+
+    /// How many proofs commitments still point at that no longer verify.
+    pub async fn count_stale_receipts(&self) -> anyhow::Result<usize> {
+        let conn = self.conn.clone();
+        spawn_blocking(move || {
+            let conn = conn.lock().unwrap();
+            let count: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM receipts r
+                 WHERE r.stale = 1 AND EXISTS (
+                     SELECT 1 FROM commitments c
+                     WHERE c.step_receipt_id = r.id OR c.aggregate_receipt_id = r.id)",
+                [],
+                |row| row.get(0),
+            )?;
+            Ok(count as usize)
         })
         .await?
     }

@@ -4,7 +4,8 @@
 //! and polls user-initiated prover jobs for completion, plus an optional
 //! registry loop that pulls, stages, acknowledges and publishes.
 
-use std::time::Duration;
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
 use spaces_protocol::slabel::SLabel;
 use crate::state::AppState;
 use crate::routes::commits::PUBLISH_BATCH_SIZE;
@@ -15,6 +16,10 @@ const POLL_INTERVAL: Duration = Duration::from_secs(10);
 
 /// Interval between polls when waiting for a prover job to complete.
 const JOB_POLL_INTERVAL: Duration = Duration::from_secs(5);
+
+/// How long to wait before sending a re-proved space's root certificate again
+/// after the relays did not take it.
+const ROOT_REPUBLISH_RETRY: Duration = Duration::from_secs(120);
 
 /// Interval between registry loop iterations.
 ///
@@ -154,7 +159,40 @@ async fn proving_loop(state: AppState) {
     // Small delay to let the server finish starting
     tokio::time::sleep(Duration::from_secs(2)).await;
 
+    // When a root certificate republish last failed, per space. A relay only
+    // takes the new certificate once the chain anchor has moved on, so a
+    // failed attempt is retried on this slower clock, not every pass: each
+    // attempt is a ~225 KB message.
+    let mut root_republish_failed: HashMap<SLabel, Instant> = HashMap::new();
+
     loop {
+        // Before the prover check: receipts can also arrive through
+        // /proving/fulfill, with no prover endpoint configured at all.
+        for space in &state.operator.list_spaces() {
+            if root_republish_failed
+                .get(space)
+                .is_some_and(|at| at.elapsed() < ROOT_REPUBLISH_RETRY)
+            {
+                continue;
+            }
+            match state.operator.republish_root(space).await {
+                Ok(true) => {
+                    tracing::info!("[{}] Root certificate republished with the new proof", space);
+                    root_republish_failed.remove(space);
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(
+                        "[{}] Root certificate not republished yet, retrying in {}s: {}",
+                        space,
+                        ROOT_REPUBLISH_RETRY.as_secs(),
+                        e
+                    );
+                    root_republish_failed.insert(space.clone(), Instant::now());
+                }
+            }
+        }
+
         let prover_endpoint = match state.config.prover_endpoint() {
             Ok(Some(url)) => url,
             _ => {
@@ -168,9 +206,17 @@ async fn proving_loop(state: AppState) {
         let mut did_work = false;
 
         for space in &spaces {
+            let reprove_key = crate::routes::proving::reprove_key(&space.to_string());
             let request = match state.operator.get_next_proving_request(space).await {
                 Ok(Some(r)) => r,
-                Ok(None) => continue,
+                Ok(None) => {
+                    // Nothing left to prove, so a chain run is finished.
+                    if state.config.get(&reprove_key).unwrap_or(None).is_some() {
+                        tracing::info!("[{}] Chain re-proved", space);
+                        let _ = state.config.delete(&reprove_key);
+                    }
+                    continue;
+                }
                 Err(e) => {
                     tracing::warn!("[{}] Error checking proving request: {}", space, e);
                     continue;
@@ -204,6 +250,29 @@ async fn proving_loop(state: AppState) {
                     Ok(false) => {}
                     Err(e) => {
                         tracing::warn!("[{}] Poll error for job {}: {}", space, job_id, e);
+                    }
+                }
+            } else if state.config.get(&reprove_key).unwrap_or(None).is_some() {
+                // A chain run is on and the previous receipt has landed:
+                // submit the next proof without waiting for the operator.
+                match crate::routes::proving::submit_proving_request(
+                    &state,
+                    &prover_endpoint,
+                    prover_auth_token.as_deref(),
+                    &space.to_string(),
+                    &request,
+                )
+                .await
+                {
+                    Ok(job_id) => tracing::info!(
+                        "[{}] Submitted {} proof for commitment #{} (job {})",
+                        space, kind, request.idx(), job_id
+                    ),
+                    Err(e) => {
+                        // Stop rather than retry every pass against a prover
+                        // that is refusing work; the operator restarts the run.
+                        tracing::error!("[{}] Chain re-prove stopped: {}", space, e);
+                        let _ = state.config.delete(&reprove_key);
                     }
                 }
             } else {
@@ -324,6 +393,10 @@ async fn poll_job(
             let err = job.error.unwrap_or_else(|| "unknown".to_string());
             tracing::error!("[{}] Proving job {} failed: {}", space, job_id, err);
             let _ = state.config.delete(job_key);
+            // A chain run does not resubmit a proof the prover just failed.
+            let _ = state
+                .config
+                .delete(&crate::routes::proving::reprove_key(&space.to_string()));
             anyhow::bail!("prover job failed: {}", err);
         }
         _ => Ok(false),

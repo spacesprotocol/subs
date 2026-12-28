@@ -7,7 +7,7 @@ use spacedb::NodeHasher;
 use spaces_protocol::bitcoin::ScriptBuf;
 use spaces_protocol::slabel::SLabel;
 use spacedb::Sha256Hasher as sha256;
-use libveritas::cert::HandleOut;
+use libveritas::cert::KeynameOut;
 use libveritas::spaces_protocol::sname::{Subname, SName};
 pub extern crate spaces_protocol;
 
@@ -67,7 +67,7 @@ impl Batch {
             let subspace_hash = sha256::hash(entry.sub_label.as_slabel().as_ref());
             bytes.extend_from_slice(&subspace_hash);
 
-            let handle_out = HandleOut {
+            let handle_out = KeynameOut {
                 name: entry.sub_label.as_slabel().clone(),
                 spk: entry.script_pubkey.clone(),
             };

@@ -272,11 +272,43 @@ pub async fn push_to_prover(
         }));
     };
 
-    // Serialize the request
-    let request_bytes = borsh::to_vec(&request)
-        .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, format!("serialize error: {}", e)))?;
+    let job_id = submit_proving_request(
+        &state,
+        &prover_endpoint,
+        prover_auth_token.as_deref(),
+        &space,
+        &request,
+    )
+    .await
+    .map_err(|e| json_error(StatusCode::BAD_GATEWAY, e))?;
 
-    // Submit to prover server
+    Ok(Json(PushResponse {
+        success: true,
+        job_id: Some(job_id),
+        message: Some("proving request submitted to prover".to_string()),
+    }))
+}
+
+/// Config key set while a space's pending proofs are being submitted one after
+/// another by the background loop, rather than one per press of Prove.
+pub fn reprove_key(space: &str) -> String {
+    format!("reprove:{}", space)
+}
+
+/// Send one proving request to the prover and record the job it started.
+///
+/// Returns the prover's job id. Shared by the Prove button and by the
+/// background loop when it is working through a chain.
+pub async fn submit_proving_request(
+    state: &AppState,
+    prover_endpoint: &str,
+    prover_auth_token: Option<&str>,
+    space: &str,
+    request: &subs_core::ProvingRequest,
+) -> anyhow::Result<String> {
+    let request_bytes = borsh::to_vec(request)
+        .map_err(|e| anyhow::anyhow!("serialize error: {}", e))?;
+
     let client = reqwest::Client::new();
     let prove_url = format!("{}/prove", prover_endpoint.trim_end_matches('/'));
 
@@ -284,21 +316,18 @@ pub async fn push_to_prover(
         .post(&prove_url)
         .header("Content-Type", "application/octet-stream")
         .body(request_bytes);
-    if let Some(t) = &prover_auth_token {
+    if let Some(t) = prover_auth_token {
         req = req.bearer_auth(t);
     }
     let response = req
         .send()
         .await
-        .map_err(|e| json_error(StatusCode::BAD_GATEWAY, format!("prover request failed: {}", e)))?;
+        .map_err(|e| anyhow::anyhow!("prover request failed: {}", e))?;
 
     if !response.status().is_success() {
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
-        return Err(json_error(
-            StatusCode::BAD_GATEWAY,
-            format!("prover returned {}: {}", status, body),
-        ));
+        anyhow::bail!("prover returned {}: {}", status, body);
     }
 
     #[derive(Deserialize)]
@@ -309,26 +338,43 @@ pub async fn push_to_prover(
     let submit_response: ProverSubmitResponse = response
         .json()
         .await
-        .map_err(|e| json_error(StatusCode::BAD_GATEWAY, format!("invalid prover response: {}", e)))?;
+        .map_err(|e| anyhow::anyhow!("invalid prover response: {}", e))?;
 
     // Store the job info (space:commitment_id:is_fold -> job_id)
-    let commitment_id = match &request {
-        subs_core::ProvingRequest::Step { commitment_id, .. } => commitment_id,
-        subs_core::ProvingRequest::Fold { commitment_id, .. } => commitment_id,
-    };
-    let is_fold = matches!(&request, subs_core::ProvingRequest::Fold { .. });
+    let is_fold = matches!(request, subs_core::ProvingRequest::Fold { .. });
+    let job_key = format!(
+        "job:{}:{}:{}",
+        space,
+        request.commitment_id(),
+        if is_fold { "fold" } else { "step" }
+    );
+    state.config.set(&job_key, &submit_response.job_id)?;
 
-    let job_key = format!("job:{}:{}:{}", space, commitment_id, if is_fold { "fold" } else { "step" });
+    Ok(submit_response.job_id)
+}
+
+/// POST /spaces/:space/proving/reprove - Prove everything pending, in order.
+///
+/// Submits the next pending proof and leaves a marker so the background loop
+/// submits each one after it as the previous receipt lands, from the first
+/// commitment to the latest. Meant for the chain-wide re-prove that follows a
+/// circuit upgrade, where pressing Prove once per proof is not reasonable.
+/// Stops by itself when nothing is pending, when a job fails, or on cancel.
+pub async fn reprove_all(
+    State(state): State<AppState>,
+    Path(space): Path<String>,
+) -> Result<Json<PushResponse>, Response> {
     state
         .config
-        .set(&job_key, &submit_response.job_id)
+        .set(&reprove_key(&space), "1")
         .map_err(|e| json_error(StatusCode::INTERNAL_SERVER_ERROR, e))?;
 
-    Ok(Json(PushResponse {
-        success: true,
-        job_id: Some(submit_response.job_id),
-        message: Some("proving request submitted to prover".to_string()),
-    }))
+    let result = push_to_prover(State(state.clone()), Path(space.clone())).await;
+    // Nothing was submitted, so there is no chain to continue.
+    if !matches!(&result, Ok(Json(r)) if r.success) {
+        let _ = state.config.delete(&reprove_key(&space));
+    }
+    result
 }
 
 #[derive(Serialize)]
@@ -352,6 +398,10 @@ pub async fn cancel_proving(
     let space_label: spaces_protocol::slabel::SLabel = space
         .parse()
         .map_err(|e| json_error(StatusCode::BAD_REQUEST, format!("invalid space: {}", e)))?;
+
+    // Cancelling stops the whole run, not just this proof: otherwise the
+    // background loop would submit the same request again on its next pass.
+    let _ = state.config.delete(&reprove_key(&space));
 
     let prover_endpoint = state
         .config

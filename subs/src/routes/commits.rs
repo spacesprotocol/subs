@@ -372,6 +372,9 @@ pub struct PipelineResponse {
     pub prover_configured: bool,
     /// Whether a proving job is currently in flight on the prover
     pub proving_job_active: bool,
+    /// Whether pending proofs are being submitted one after another by the
+    /// background loop (started by POST /proving/reprove)
+    pub reprove_active: bool,
     /// Which proof of the commitment is next (1-based), when proving.
     pub proof_index: Option<usize>,
     /// How many proofs this commitment needs in total: the first commitment
@@ -453,6 +456,11 @@ pub async fn get_pipeline_status(
         status,
         prover_configured,
         proving_job_active,
+        reprove_active: state
+            .config
+            .get(&super::proving::reprove_key(&space))
+            .unwrap_or(None)
+            .is_some(),
         proof_index,
         proof_total,
         proving_job_id: active_job_id,

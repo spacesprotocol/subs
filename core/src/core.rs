@@ -11,7 +11,7 @@ use std::{fs, io};
 
 use anyhow::anyhow;
 use bitcoin::ScriptBuf;
-use libveritas::cert::{Certificate, HandleOut, HandleSubtree, Signature, Witness};
+use libveritas::cert::{Certificate, KeynameOut, KeynameSubtree, Signature, Witness};
 use libveritas::constants::{FOLD_ID, STEP_ID};
 use spaces_protocol::sname::{NameLike, SName, Subname};
 use libveritas_zk::guest::Commitment as ZkCommitment;
@@ -159,6 +159,9 @@ pub struct SpaceStatus {
     pub committed_handles: usize,
     pub parked_handles: usize,
     pub pending_proofs: usize,
+    /// Of `pending_proofs`, how many replace a proof made for an older
+    /// circuit rather than one that was never made.
+    pub stale_receipts: usize,
     pub has_receipt: bool,
     pub has_groth16: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -214,6 +217,7 @@ impl LocalSpace {
         if storage.get_space().await?.is_none() {
             storage.set_space(&name).await?;
         }
+        Self::reconcile_receipts(&name, &storage).await?;
 
         let db_path = dir.join(format!("{}.sdb", name));
         let config = Configuration::standard()
@@ -246,6 +250,66 @@ impl LocalSpace {
         })
     }
 
+    /// Check stored receipts against the circuits this build verifies with,
+    /// and mark the ones that no longer pass as stale.
+    ///
+    /// A receipt is bound to the guest image and to the risc0 release that
+    /// produced it. Upgrading either (libveritas 0.6 did both, for a risc0
+    /// prover CVE) leaves every earlier receipt unverifiable — by us and by
+    /// anyone we hand a certificate to. Storage hides stale receipts, so the
+    /// proving queue offers those proofs again, first commitment to last, and
+    /// nothing is issued from them in the meantime. Commitment roots and
+    /// batches are untouched: only the proofs over them are redone.
+    ///
+    /// Verification is the test, not the tag: the tag only records that a
+    /// receipt was already checked under the current circuits, so this costs
+    /// one pass after an upgrade and nothing afterwards.
+    async fn reconcile_receipts(name: &SLabel, storage: &Storage) -> anyhow::Result<()> {
+        let unchecked = storage
+            .unchecked_receipts(&circuit_tag("step"), &circuit_tag("fold"))
+            .await?;
+        if unchecked.is_empty() {
+            return Ok(());
+        }
+
+        log::info!(
+            "[{}] checking {} stored receipt(s) against the current circuits",
+            name,
+            unchecked.len()
+        );
+        let mut stale = 0;
+        for (id, kind) in unchecked {
+            let Some(bytes) = storage.get_receipt(id).await? else {
+                continue;
+            };
+            let verify_kind = kind.clone();
+            // A receipt in a superseded format may not even decode, and a
+            // panic inside the verifier is as much a failure as an error.
+            let valid = spawn_blocking(move || verify_receipt(&verify_kind, &bytes).is_ok())
+                .await
+                .unwrap_or(false);
+            if !valid {
+                stale += 1;
+            }
+            storage
+                .set_receipt_checked(id, &circuit_tag(&kind), !valid)
+                .await?;
+        }
+        if stale > 0 {
+            // The relays hold a root certificate carrying one of these proofs.
+            // Once the chain is re-proved it has to be sent again; nothing
+            // else would, since no handle is waiting to be published.
+            storage.set_root_republish(true).await?;
+            log::warn!(
+                "[{}] {} receipt(s) were made for an older circuit and no longer verify; \
+                 the affected commitments need re-proving",
+                name,
+                stale
+            );
+        }
+        Ok(())
+    }
+
     pub fn name(&self) -> &SLabel {
         &self.name
     }
@@ -271,7 +335,7 @@ impl LocalSpace {
         let value = snap
             .get(&key)?
             .ok_or_else(|| anyhow!("handle '{}' not found", handle))?;
-        let handle_out = HandleOut::from_slice(&value)
+        let handle_out = KeynameOut::from_slice(&value)
             .map_err(|e| anyhow!("invalid handle tree entry for '{}': {}", handle, e))?;
 
         let inclusion_proof = snap
@@ -300,6 +364,7 @@ impl LocalSpace {
             committed_handles: committed,
             parked_handles: parked,
             pending_proofs,
+            stale_receipts: self.storage.count_stale_receipts().await?,
             has_receipt: self.storage.get_tip_receipt_id().await?.is_some(),
             has_groth16: self.storage.get_tip_groth16_id().await?.is_some(),
             health_warning: None,
@@ -326,7 +391,7 @@ impl LocalSpace {
             let db = db.lock().unwrap();
             let mut reader = db.begin_read()?;
             if let Some(existing_bytes) = reader.get(&Sha256Hasher::hash(&sub_label_key))? {
-                let reason = if HandleOut::from_slice(&existing_bytes)
+                let reason = if KeynameOut::from_slice(&existing_bytes)
                     .map(|h| h.spk.as_bytes() != spk_clone.as_slice())
                     .unwrap_or(true)
                 {
@@ -470,7 +535,7 @@ impl LocalSpace {
                     let db = db.lock().unwrap();
                     let mut tx = db.begin_write()?;
                     for e in entries {
-                        let handle_out = HandleOut {
+                        let handle_out = KeynameOut {
                             name: e.sub_label.as_slabel().clone(),
                             spk: e.script_pubkey.clone(),
                         };
@@ -512,7 +577,7 @@ impl LocalSpace {
                     let db = db.lock().unwrap();
                     let mut tx = db.begin_write()?;
                     for e in &entries {
-                        let handle_out = HandleOut {
+                        let handle_out = KeynameOut {
                             name: e.sub_label.as_slabel().clone(),
                             spk: e.script_pubkey.clone(),
                         };
@@ -715,8 +780,17 @@ impl LocalSpace {
             commitment.aggregate_receipt_id
         };
 
-        let receipt_id = receipt_id
-            .ok_or_else(|| anyhow!("No receipt for commitment #{}", commitment.idx))?;
+        let receipt_id = match receipt_id {
+            Some(id) => id,
+            None if self.storage.count_stale_receipts().await? > 0 => {
+                return Err(anyhow!(
+                    "the proof for commitment #{} was made for an older circuit; \
+                     re-prove the chain before issuing certificates",
+                    commitment.idx
+                ))
+            }
+            None => return Err(anyhow!("No receipt for commitment #{}", commitment.idx)),
+        };
 
         let (receipt, _) = self.load_receipt_and_commitment(receipt_id).await?;
 
@@ -756,7 +830,7 @@ impl LocalSpace {
             subject.clone(),
             Witness::Leaf {
                 genesis_spk: ScriptBuf::from_bytes(proof.script_pubkey),
-                handles: HandleSubtree(proof.inclusion_proof),
+                keynames: KeynameSubtree(proof.inclusion_proof),
                 signature: None,
             },
         ))
@@ -793,18 +867,18 @@ impl LocalSpace {
                 let exclusion_proof = snap
                     .prove(&[key], ProofType::Standard)
                     .map_err(|e| anyhow!("could not generate exclusion proof: {}", e))?;
-                Ok::<_, anyhow::Error>(HandleSubtree(exclusion_proof))
+                Ok::<_, anyhow::Error>(KeynameSubtree(exclusion_proof))
             })
             .await??
         } else {
-            HandleSubtree(SubTree::empty())
+            KeynameSubtree(SubTree::empty())
         };
 
         Ok(Certificate::new(
             handle.clone(),
             Witness::Leaf {
                 genesis_spk: script_pubkey,
-                handles: exclusion,
+                keynames: exclusion,
                 signature: Some(Signature(signature)),
             },
         ))
@@ -903,6 +977,14 @@ impl LocalSpace {
             return Ok(None);
         }
 
+        // The tip receipt is whichever fold was saved last. While a chain is
+        // being re-proved that is an earlier commitment's, and compressing it
+        // would file a SNARK for the wrong commitment under the latest one.
+        let last = self.storage.get_last_commitment().await?;
+        if last.and_then(|c| c.aggregate_receipt_id) != Some(tip_id) {
+            return Ok(None);
+        }
+
         let receipt_bytes = self
             .storage
             .get_receipt(tip_id)
@@ -935,7 +1017,10 @@ impl LocalSpace {
         })
         .await??;
 
-        let receipt_id = self.storage.store_receipt("step", &receipt_bytes).await?;
+        let receipt_id = self
+            .storage
+            .store_receipt("step", &receipt_bytes, &circuit_tag("step"))
+            .await?;
         self.storage
             .update_commitment_step_receipt(commitment_id, receipt_id)
             .await?;
@@ -960,7 +1045,10 @@ impl LocalSpace {
         })
         .await??;
 
-        let receipt_id = self.storage.store_receipt("fold", &receipt_bytes).await?;
+        let receipt_id = self
+            .storage
+            .store_receipt("fold", &receipt_bytes, &circuit_tag("fold"))
+            .await?;
         self.storage
             .update_commitment_aggregate_receipt(commitment_id, receipt_id)
             .await?;
@@ -984,7 +1072,7 @@ impl LocalSpace {
 
         let groth16_id = self
             .storage
-            .store_receipt("groth16", &receipt_bytes)
+            .store_receipt("groth16", &receipt_bytes, &circuit_tag("groth16"))
             .await?;
         if let Some(commitment) = self.storage.get_last_commitment().await? {
             self.storage
@@ -1042,6 +1130,25 @@ impl LocalSpace {
             .update_commitment_estimate(commitment_id, None)
             .await
     }
+}
+
+/// Tag for the circuit a receipt of `kind` is verified against: the guest
+/// image id plus the risc0 release, since either changing can invalidate it.
+/// Step receipts attest to the step guest; fold and groth16 receipts to fold.
+fn circuit_tag(kind: &str) -> String {
+    let image_id = if kind == "step" { STEP_ID } else { FOLD_ID };
+    let image_hex: String = image_id.iter().map(|w| format!("{:08x}", w)).collect();
+    format!("risc0-{}:{}", risc0_zkvm::VERSION, image_hex)
+}
+
+/// Decode a stored receipt of `kind` and verify it against the current circuit.
+fn verify_receipt(kind: &str, bytes: &[u8]) -> anyhow::Result<()> {
+    let receipt: Receipt = borsh::from_slice(bytes)
+        .map_err(|e| anyhow!("could not deserialize receipt: {}", e))?;
+    let image_id = if kind == "step" { STEP_ID } else { FOLD_ID };
+    receipt
+        .verify(image_id)
+        .map_err(|e| anyhow!("{} receipt verification failed: {}", kind, e))
 }
 
 /// Count pending proofs across commitments.
@@ -1103,12 +1210,12 @@ mod tests {
 
         let zk_input = batch.to_zk_input();
 
-        // Two fields per entry: [sha256(subspace label)][sha256(HandleOut)].
+        // Two fields per entry: [sha256(subspace label)][sha256(KeynameOut)].
         // The leading space hash of the old three-field layout is gone.
         let subspace_hash = Sha256Hasher::hash(label.as_slabel().as_ref());
         assert_eq!(&zk_input[0..32], &subspace_hash);
 
-        let handle_out = HandleOut {
+        let handle_out = KeynameOut {
             name: label.as_slabel().clone(),
             spk: spk.clone(),
         };
@@ -1140,7 +1247,7 @@ mod tests {
         let expected_hash = Sha256Hasher::hash(label.as_slabel().as_ref());
         assert_eq!(entries[0].handle, expected_hash);
 
-        let handle_out = HandleOut {
+        let handle_out = KeynameOut {
             name: label.as_slabel().clone(),
             spk: spk.clone(),
         };
@@ -1250,7 +1357,7 @@ mod tests {
         let tip = local_space.get_tree_root().await.unwrap();
         let stored = local_space.lookup_handle_in_tree(&label, Some(tip)).await.unwrap();
         assert!(stored.is_some());
-        let handle_out = HandleOut::from_slice(&stored.unwrap()).unwrap();
+        let handle_out = KeynameOut::from_slice(&stored.unwrap()).unwrap();
         assert_eq!(handle_out.spk.as_bytes(), &[0x01; 25]);
     }
 
@@ -1334,6 +1441,70 @@ mod tests {
             skipped.unwrap().reason,
             SkipReason::AlreadyCommittedDifferentSpk
         ));
+    }
+
+    /// A receipt left behind by an older circuit must read as "not proved"
+    /// once the space is reopened, be offered for proving again, and be
+    /// dropped when its replacement lands — all without touching the roots.
+    #[tokio::test]
+    async fn test_stale_receipt_is_reproved() {
+        let temp_dir = TempDir::new().unwrap();
+        let dir = temp_dir.path().join("@example");
+
+        let space = LocalSpace::new(test_space(), dir.clone()).await.unwrap();
+        space.add_request(&make_request("alice@example", &[0x01; 25])).await.unwrap();
+        space.commit(false).await.unwrap();
+        space.add_request(&make_request("bob@example", &[0x02; 25])).await.unwrap();
+        space.commit(false).await.unwrap();
+
+        let storage = space.storage();
+        let before = storage.get_commitment(1).await.unwrap().unwrap();
+        // What an older build left: bytes today's verifier rejects, filed
+        // under a circuit tag that is no longer current.
+        let old = storage
+            .store_receipt("step", b"receipt from an older circuit", "risc0-0.0.0:00")
+            .await
+            .unwrap();
+        storage.update_commitment_step_receipt(before.id, old).await.unwrap();
+        assert_eq!(
+            storage.get_commitment(1).await.unwrap().unwrap().step_receipt_id,
+            Some(old),
+            "not stale until checked"
+        );
+        drop(storage);
+        drop(space);
+
+        let space = LocalSpace::new(test_space(), dir).await.unwrap();
+        let storage = space.storage();
+        let after = storage.get_commitment(1).await.unwrap().unwrap();
+        assert_eq!(after.step_receipt_id, None);
+        assert_eq!(after.root, before.root);
+        assert_eq!(after.zk_batch, before.zk_batch);
+
+        assert!(storage.root_republish().await.unwrap());
+
+        let status = space.status().await.unwrap();
+        assert_eq!(status.stale_receipts, 1);
+        assert_eq!(status.pending_proofs, 1);
+        assert!(matches!(
+            space.get_next_proving_request().await.unwrap(),
+            Some(ProvingRequest::Step { idx: 1, .. })
+        ));
+        let tip = space.get_tree_root().await.unwrap();
+        let err = space.get_receipt(Some(tip), false).await.err().unwrap().to_string();
+        assert!(err.contains("older circuit"), "{}", err);
+
+        let new = storage
+            .store_receipt("step", b"replacement", &circuit_tag("step"))
+            .await
+            .unwrap();
+        storage.update_commitment_step_receipt(after.id, new).await.unwrap();
+        assert_eq!(storage.count_stale_receipts().await.unwrap(), 0);
+        assert_eq!(storage.get_receipt(old).await.unwrap(), None);
+        assert_eq!(
+            storage.get_commitment(1).await.unwrap().unwrap().step_receipt_id,
+            Some(new)
+        );
     }
 
     #[tokio::test]
