@@ -2266,7 +2266,7 @@ dependencies = [
 [[package]]
 name = "fabric-resolver"
 version = "0.4.0"
-source = "git+https://github.com/spacesprotocol/certrelay.git#42e549fca395bfc3ffaef49c9991675fa865aa8c"
+source = "git+https://github.com/spacesprotocol/certrelay.git#6f74549cb8909b7f514e35d07d8b6771ff88f303"
 dependencies = [
  "borsh",
  "dashmap",
@@ -4934,7 +4934,7 @@ dependencies = [
 [[package]]
 name = "relay"
 version = "0.4.0"
-source = "git+https://github.com/spacesprotocol/certrelay.git#42e549fca395bfc3ffaef49c9991675fa865aa8c"
+source = "git+https://github.com/spacesprotocol/certrelay.git#6f74549cb8909b7f514e35d07d8b6771ff88f303"
 dependencies = [
  "anyhow",
  "axum 0.8.3",
@@ -4948,6 +4948,7 @@ dependencies = [
  "hex",
  "ipnet",
  "libveritas",
+ "libveritas_zk",
  "rand 0.9.5",
  "reqwest",
  "rusqlite",
